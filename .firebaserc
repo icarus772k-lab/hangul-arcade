@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "pivotal-thinker-cskhn",
+    "production": "pivotal-thinker-cskhn"
+  }
+}

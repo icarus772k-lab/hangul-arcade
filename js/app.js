@@ -10,21 +10,46 @@ import {
 import { CRAFT_PUZZLES, DAILY_WORDS, SPEED_READ_WORDS } from './words.js';
 import { sound } from './audio.js';
 import {
-  addWordToBook,
+  ensureLocalhostOrigin,
   getRank,
+  getSafeDisplayName,
+  getStandaloneUrl,
   getTodayUTC,
-  loadState,
-  recordActivity,
-  saveState,
-} from './storage.js';
+  getYesterdayUTC,
+  isEmbeddedIframe,
+  persistDailyPlay,
+  persistWordbookEntry,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToLeaderboard,
+  subscribeToUserData,
+  syncProfileAndLeaderboard,
+  watchAuth,
+} from './firebase.js';
+
+// Redirect 127.0.0.1 -> localhost immediately if running locally
+ensureLocalhostOrigin();
 
 // ============================================================================
-// App State & Utilities
+// App State (Cloud-Backed via Firestore when Signed In; Ephemeral Session Before Sign-In)
 // ============================================================================
-const state = loadState();
-sound.setMuted(state.muted);
+let currentUser = null;
+let unsubUserData = null;
 
-let activeMode = 'speed'; // 'speed' | 'craft' | 'daily'
+const progress = {
+  xp: 0,
+  streak: 0,
+  lastPlayedDate: null,
+  bestSpeedScore: 0,
+  bestCraftStreak: 0,
+  dailyWins: 0,
+  wordbook: {}, // { '커피': { ko, rom, en, hits } }
+  hasUnsavedSessionProgress: false,
+};
+
+let leaderboardEntries = [];
+let leaderboardSort = 'xp'; // 'xp' | 'bestSpeedScore'
+let activeMode = 'speed'; // 'speed' | 'craft' | 'daily' | 'rankings'
 let toastTimer = null;
 
 const $ = (id) => document.getElementById(id);
@@ -38,12 +63,19 @@ function shuffle(arr) {
   return copy;
 }
 
-function showToast(msg, duration = 2200) {
+function showToast(msg, duration = 2400) {
   const el = $('toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), duration);
+}
+
+function getShareSiteUrl() {
+  if (typeof window !== 'undefined' && window.location.origin.startsWith('http') && !window.location.hostname.includes('localhost')) {
+    return window.location.origin;
+  }
+  return SITE_CONFIG.siteUrl;
 }
 
 async function copyOrShare(text, title = SITE_CONFIG.brandName) {
@@ -54,13 +86,12 @@ async function copyOrShare(text, title = SITE_CONFIG.brandName) {
       return;
     }
   } catch {
-    // Fall through to clipboard copy
+    // Fall through to clipboard
   }
   try {
     await navigator.clipboard.writeText(text);
     showToast('Copied result to clipboard! Paste anywhere to challenge friends.');
   } catch {
-    // Fallback textarea copy
     const ta = document.createElement('textarea');
     ta.value = text;
     document.body.appendChild(ta);
@@ -72,29 +103,162 @@ async function copyOrShare(text, title = SITE_CONFIG.brandName) {
 }
 
 // ============================================================================
-// Header, Rank, Resources & Modals
+// Progress Mutations + Cloud Sync
+// ============================================================================
+function applyStreakAndXp(xpGain) {
+  const today = getTodayUTC();
+  const yesterday = getYesterdayUTC();
+  if (progress.lastPlayedDate !== today) {
+    progress.streak = progress.lastPlayedDate === yesterday ? (progress.streak || 0) + 1 : 1;
+    progress.lastPlayedDate = today;
+  }
+  progress.xp = (progress.xp || 0) + xpGain;
+}
+
+async function commitProgress(xpGain = 0) {
+  applyStreakAndXp(xpGain);
+  if (currentUser) {
+    try {
+      await syncProfileAndLeaderboard(currentUser, progress);
+      progress.hasUnsavedSessionProgress = false;
+    } catch {
+      showToast('Could not sync score right now. Please try again.');
+    }
+  } else {
+    progress.hasUnsavedSessionProgress = true;
+  }
+  renderHeaderStats();
+  updateSavePrompts();
+}
+
+async function collectWord(wordObj) {
+  if (!wordObj?.ko) return;
+  const existing = progress.wordbook[wordObj.ko];
+  const nextHits = (existing?.hits || 0) + 1;
+  progress.wordbook[wordObj.ko] = {
+    ko: wordObj.ko,
+    rom: wordObj.rom,
+    en: wordObj.en,
+    hits: nextHits,
+  };
+  if (currentUser) {
+    try {
+      await persistWordbookEntry(currentUser, wordObj, nextHits);
+    } catch {
+      // Logged via structured FirestoreErrorInfo
+    }
+  } else {
+    progress.hasUnsavedSessionProgress = true;
+  }
+  renderHeaderStats();
+}
+
+// Flush current session's unsaved scores/words/daily play to Firestore right after sign-in
+async function flushSessionProgressToCloud(user, existingCloudProfile) {
+  const today = getTodayUTC();
+  const merged = {
+    xp: (existingCloudProfile?.xp || 0) + (progress.hasUnsavedSessionProgress ? progress.xp : 0),
+    streak: Math.max(existingCloudProfile?.streak || 0, progress.streak || (progress.hasUnsavedSessionProgress ? 1 : 0)),
+    lastPlayedDate: progress.lastPlayedDate || existingCloudProfile?.lastPlayedDate || today,
+    bestSpeedScore: Math.max(existingCloudProfile?.bestSpeedScore || 0, progress.bestSpeedScore || 0),
+    bestCraftStreak: Math.max(existingCloudProfile?.bestCraftStreak || 0, progress.bestCraftStreak || 0),
+    dailyWins: Math.max(existingCloudProfile?.dailyWins || 0, progress.dailyWins || 0),
+  };
+
+  if (progress.hasUnsavedSessionProgress || !existingCloudProfile) {
+    Object.assign(progress, merged);
+    await syncProfileAndLeaderboard(user, progress);
+
+    const wordsToSave = Object.values(progress.wordbook);
+    for (const w of wordsToSave) {
+      await persistWordbookEntry(user, w, w.hits);
+    }
+
+    if (!daily.isBonus && daily.guesses.length > 0) {
+      await persistDailyPlay(user, daily.dateKey, daily.targetWord.ko, daily.guesses, daily.status);
+    }
+
+    progress.hasUnsavedSessionProgress = false;
+    showToast('Progress saved & synced to Global Rankings!');
+  }
+}
+
+async function triggerGoogleSignInAndSave() {
+  if (currentUser) {
+    await commitProgress(0);
+    showToast('Your progress is saved!');
+    return;
+  }
+
+  const fallbackBanner = $('auth-fallback-banner');
+  const standaloneLink = $('auth-standalone-link');
+  standaloneLink.href = getStandaloneUrl();
+
+  if (isEmbeddedIframe()) {
+    fallbackBanner.classList.remove('hidden');
+  }
+
+  const res = await signInWithGoogle();
+  if (res.user) {
+    fallbackBanner.classList.add('hidden');
+    showToast(`Welcome, ${getSafeDisplayName(res.user)}!`);
+  } else if (res.needsStandaloneBrowser) {
+    fallbackBanner.classList.remove('hidden');
+    if (res.errorCode === 'auth/unauthorized-domain') {
+      $('auth-fallback-msg').textContent =
+        'Sign-in is still activating on this domain (may take up to 60 seconds). Reload or open in a standalone browser tab to sign in with Google.';
+    }
+  } else if (res.errorMessage) {
+    showToast('Sign-in cancelled or failed. Please try again.');
+  }
+}
+
+// ============================================================================
+// Header, Rank, Auth UI, Resources & Modals
 // ============================================================================
 function renderHeaderStats() {
-  $('stat-streak').textContent = String(state.streak || 0);
-  $('stat-xp').textContent = `${state.xp || 0} XP`;
+  $('stat-streak').textContent = String(progress.streak || 0);
+  $('stat-xp').textContent = `${progress.xp || 0} XP`;
 
-  const { current, next } = getRank(state.xp || 0);
+  const { current, next } = getRank(progress.xp || 0);
   $('stat-rank-chip').textContent = `${current.badge} ${current.title}`;
-  $('wordbook-count').textContent = String(Object.keys(state.wordbook || {}).length);
-  $('speed-best-label').textContent = String(state.bestSpeedScore || 0);
+  $('wordbook-count').textContent = String(Object.keys(progress.wordbook || {}).length);
+  $('speed-best-label').textContent = String(progress.bestSpeedScore || 0);
 
   const pct = next
-    ? Math.min(100, Math.round(((state.xp - current.minXp) / (next.minXp - current.minXp)) * 100))
+    ? Math.min(100, Math.round(((progress.xp - current.minXp) / (next.minXp - current.minXp)) * 100))
     : 100;
   $('rank-bar-fill').style.width = `${pct}%`;
   $('rank-progressbar').setAttribute('aria-valuenow', String(pct));
   $('rank-progress-label').textContent = next
-    ? `${state.xp} / ${next.minXp} XP → ${next.title}`
+    ? `${progress.xp} / ${next.minXp} XP → ${next.title}`
     : `${current.badge} Max Rank Achieved!`;
 
   const soundBtn = $('btn-toggle-sound');
   $('sound-icon').textContent = sound.muted ? '🔇' : '🔊';
   soundBtn.classList.toggle('muted', sound.muted);
+
+  // Auth Controls
+  const signInBtn = $('btn-google-signin');
+  const userPill = $('user-signed-in-pill');
+  if (currentUser) {
+    const name = getSafeDisplayName(currentUser);
+    signInBtn.classList.add('hidden');
+    userPill.classList.remove('hidden');
+    $('user-display-name').textContent = name.split(' ')[0].slice(0, 14);
+    $('user-avatar-initial').textContent = name.charAt(0).toUpperCase();
+  } else {
+    signInBtn.classList.remove('hidden');
+    userPill.classList.add('hidden');
+  }
+}
+
+function updateSavePrompts() {
+  const showGuestPrompts = !currentUser;
+  $('speed-save-prompt').classList.toggle('hidden', !showGuestPrompts);
+  $('craft-save-prompt').classList.toggle('hidden', !(showGuestPrompts && craft.solved));
+  $('daily-save-prompt').classList.toggle('hidden', !(showGuestPrompts && daily.status !== 'playing'));
+  $('rankings-save-prompt').classList.toggle('hidden', !showGuestPrompts);
 }
 
 function renderResources() {
@@ -169,7 +333,7 @@ function renderGuideModal() {
 
 function renderWordbookModal() {
   const body = $('words-modal-body');
-  const entries = Object.values(state.wordbook || {}).sort((a, b) => b.hits - a.hits);
+  const entries = Object.values(progress.wordbook || {}).sort((a, b) => b.hits - a.hits);
 
   if (entries.length === 0) {
     body.innerHTML = `
@@ -182,8 +346,16 @@ function renderWordbookModal() {
     return;
   }
 
+  const syncNote = currentUser
+    ? ''
+    : `<div class="save-prompt-bar" style="margin-top:0; margin-bottom:14px;">
+         <div><strong>Sync your Wordbook</strong><span>Sign in with Google so these ${entries.length} words stay saved.</span></div>
+         <button type="button" class="btn-teal" id="modal-wordbook-signin">Sign in &amp; Save</button>
+       </div>`;
+
   body.innerHTML = `
-    <div class="review-list" style="max-height: 55vh; margin: 0;">
+    ${syncNote}
+    <div class="review-list" style="max-height: 52vh; margin: 0;">
       ${entries
         .map(
           (w) => `
@@ -207,6 +379,13 @@ function renderWordbookModal() {
   body.querySelectorAll('[data-speak]').forEach((btn) => {
     btn.addEventListener('click', () => sound.speakKorean(btn.dataset.speak));
   });
+  const modalSignIn = $('modal-wordbook-signin');
+  if (modalSignIn) {
+    modalSignIn.addEventListener('click', () => {
+      closeAllModals();
+      triggerGoogleSignInAndSave();
+    });
+  }
 }
 
 function openModal(id) {
@@ -235,6 +414,7 @@ function switchMode(mode) {
     $('speed-play').classList.add('hidden');
     $('speed-start').classList.remove('hidden');
   }
+  updateSavePrompts();
 }
 
 // ============================================================================
@@ -335,7 +515,6 @@ function nextSpeedQuestion() {
   speed.currentWord = word;
   speed.locked = false;
 
-  // Pick 3 unique distractors
   const pool = getSpeedPool(speed.track).filter((w) => w.ko !== word.ko);
   const distractors = shuffle(pool).slice(0, 3);
   speed.choices = shuffle([word, ...distractors]);
@@ -385,7 +564,7 @@ function handleSpeedAnswer(index) {
     speed.score += pts;
     buttons[index].classList.add('correct');
     sound.playCorrect(speed.combo);
-    addWordToBook(state, correct);
+    collectWord(correct);
 
     let feedback = `✓ ${correct.ko} (${correct.rom}) = ${correct.en} (+${pts})`;
     if (speed.combo > 0 && speed.combo % 5 === 0) {
@@ -406,25 +585,22 @@ function handleSpeedAnswer(index) {
   }
 
   updateSpeedHud();
-  renderHeaderStats();
 
   setTimeout(() => {
     if (speed.running) nextSpeedQuestion();
   }, isRight ? 480 : 1050);
 }
 
-function finishSpeedGame() {
+async function finishSpeedGame() {
   stopSpeedTimer();
   speed.running = false;
   sound.playWin();
 
   const acc = speed.totalCount > 0 ? Math.round((speed.correctCount / speed.totalCount) * 100) : 0;
   const xpEarned = Math.max(10, Math.round(speed.score / 3));
-  if (speed.score > (state.bestSpeedScore || 0)) {
-    state.bestSpeedScore = speed.score;
+  if (speed.score > (progress.bestSpeedScore || 0)) {
+    progress.bestSpeedScore = speed.score;
   }
-  recordActivity(state, xpEarned);
-  renderHeaderStats();
 
   $('speed-play').classList.add('hidden');
   $('speed-summary').classList.remove('hidden');
@@ -462,6 +638,8 @@ function finishSpeedGame() {
       btn.addEventListener('click', () => sound.speakKorean(btn.dataset.speak));
     });
   }
+
+  await commitProgress(xpEarned);
 }
 
 // ============================================================================
@@ -473,8 +651,8 @@ const craft = {
   queue: [],
   current: null,
   targetJamo: [],
-  bankTiles: [], // { id, jamo, used }
-  placed: [], // { tileId, jamo, hinted }
+  bankTiles: [],
+  placed: [],
   solved: false,
 };
 
@@ -492,7 +670,6 @@ function loadCraftPuzzle() {
   craft.placed = [];
   craft.solved = false;
 
-  // Build bank: all needed jamo + 4 distractors
   const needed = [...craft.targetJamo];
   const extraConsonants = shuffle(DISTRACTOR_CONSONANTS.filter((c) => !needed.includes(c))).slice(0, 2);
   const extraVowels = shuffle(DISTRACTOR_VOWELS.filter((v) => !needed.includes(v))).slice(0, 2);
@@ -507,6 +684,7 @@ function loadCraftPuzzle() {
   $('btn-craft-check').classList.remove('hidden');
   $('btn-craft-next').classList.add('hidden');
 
+  updateSavePrompts();
   renderCraftBoard();
 }
 
@@ -523,7 +701,6 @@ function renderCraftBoard() {
     if (craft.solved) preview.classList.add('solved');
   }
 
-  // Render target jamo slots
   const slotsEl = $('craft-slots');
   slotsEl.innerHTML = craft.targetJamo
     .map((expected, idx) => {
@@ -550,7 +727,6 @@ function renderCraftBoard() {
     });
   });
 
-  // Render tile bank
   const bankEl = $('craft-bank');
   bankEl.innerHTML = craft.bankTiles
     .map(
@@ -589,14 +765,12 @@ function undoCraftTile() {
 
 function giveCraftHint() {
   if (craft.solved) return;
-  // Find first mismatch or empty slot
   let idx = 0;
   while (idx < craft.placed.length && craft.placed[idx].jamo === craft.targetJamo[idx]) {
     idx++;
   }
   if (idx >= craft.targetJamo.length) return;
 
-  // Release any wrongly placed tiles from idx onwards
   while (craft.placed.length > idx) {
     const removed = craft.placed.pop();
     const t = craft.bankTiles.find((x) => x.id === removed.tileId);
@@ -614,18 +788,15 @@ function giveCraftHint() {
   }
 }
 
-function checkCraftAnswer() {
+async function checkCraftAnswer() {
   if (craft.solved) return;
   const assembled = assembleJamo(craft.placed.map((p) => p.jamo));
   if (assembled === craft.current.ko) {
     craft.solved = true;
     craft.streak++;
-    if (craft.streak > (state.bestCraftStreak || 0)) {
-      state.bestCraftStreak = craft.streak;
+    if (craft.streak > (progress.bestCraftStreak || 0)) {
+      progress.bestCraftStreak = craft.streak;
     }
-    addWordToBook(state, craft.current);
-    recordActivity(state, 20);
-    renderHeaderStats();
 
     sound.playCorrect(craft.streak);
     setTimeout(() => sound.speakKorean(craft.current.ko), 160);
@@ -635,6 +806,9 @@ function checkCraftAnswer() {
     $('btn-craft-check').classList.add('hidden');
     $('btn-craft-next').classList.remove('hidden');
     renderCraftBoard();
+
+    await collectWord(craft.current);
+    await commitProgress(20);
   } else {
     craft.streak = 0;
     $('craft-streak').textContent = '0';
@@ -650,7 +824,7 @@ function checkCraftAnswer() {
 // ============================================================================
 // MODE 3: DAILY K-WORD (5-Jamo Hangul Wordle)
 // ============================================================================
-const EPOCH_UTC = Date.UTC(2026, 11, 22); // Dec 22, 2026 = Puzzle #1
+const EPOCH_UTC = Date.UTC(2026, 11, 22);
 const MAX_DAILY_ROWS = 6;
 const DAILY_LEN = 5;
 
@@ -674,9 +848,9 @@ const daily = {
   dateKey: getTodayUTC(),
   targetWord: null,
   targetJamo: [],
-  guesses: [], // array of 5-element jamo arrays
+  guesses: [],
   currentInput: [],
-  status: 'playing', // 'playing' | 'won' | 'lost'
+  status: 'playing',
   shiftActive: false,
 };
 
@@ -692,7 +866,7 @@ function getDailyPuzzleInfo() {
   };
 }
 
-function initDailyPuzzle(bonus = false) {
+function initDailyPuzzle(bonus = false, cloudRecord = null) {
   daily.isBonus = bonus;
   daily.shiftActive = false;
   daily.currentInput = [];
@@ -704,14 +878,17 @@ function initDailyPuzzle(bonus = false) {
     daily.targetWord = info.word;
     daily.targetJamo = decomposeWord(info.word.ko);
 
-    const saved = state.dailyState?.[info.dateKey];
-    if (saved) {
-      daily.guesses = saved.guesses || [];
-      daily.status = saved.status || 'playing';
-    } else {
-      daily.guesses = [];
+    if (cloudRecord && cloudRecord.dateKey === info.dateKey) {
+      try {
+        daily.guesses = JSON.parse(cloudRecord.guessesJson || '[]');
+      } catch {
+        daily.guesses = [];
+      }
+      daily.status = cloudRecord.status || 'playing';
+    } else if (!cloudRecord && daily.guesses.length === 0) {
       daily.status = 'playing';
     }
+
     $('daily-badge').textContent = `Daily K-Word #${daily.puzzleNum}`;
     $('btn-daily-bonus').classList.toggle('hidden', daily.status === 'playing');
   } else {
@@ -727,20 +904,19 @@ function initDailyPuzzle(bonus = false) {
 
   $('tab-daily').querySelector('.mode-badge').textContent = `Daily #${getDailyPuzzleInfo().puzzleNum}`;
   renderDailyAll();
+  updateSavePrompts();
 }
 
 function evaluateGuess(guessArr, targetArr) {
   const result = Array(DAILY_LEN).fill('absent');
   const remaining = [...targetArr];
 
-  // Pass 1: exact greens
   for (let i = 0; i < DAILY_LEN; i++) {
     if (guessArr[i] === targetArr[i]) {
       result[i] = 'correct';
       remaining[i] = null;
     }
   }
-  // Pass 2: present yellows
   for (let i = 0; i < DAILY_LEN; i++) {
     if (result[i] === 'correct') continue;
     const foundIdx = remaining.indexOf(guessArr[i]);
@@ -768,7 +944,6 @@ function getKeyboardStates() {
 }
 
 function renderDailyAll() {
-  // Clue Box
   const showClue = $('toggle-daily-clue').checked;
   $('daily-clue-cat').textContent = daily.targetWord.cat;
   $('daily-clue-text').textContent = showClue
@@ -776,11 +951,9 @@ function renderDailyAll() {
     : 'Hard Mode active — clue hidden! (5 Hangul letters)';
   $('btn-daily-speak').classList.toggle('hidden', daily.status === 'playing');
 
-  // Live assembled Hangul preview
   const previewText = daily.currentInput.length > 0 ? assembleJamo(daily.currentInput) : '—';
   $('daily-live-preview').textContent = previewText;
 
-  // Grid
   const grid = $('daily-grid');
   let gridHtml = '';
   for (let r = 0; r < MAX_DAILY_ROWS; r++) {
@@ -799,7 +972,6 @@ function renderDailyAll() {
   }
   grid.innerHTML = gridHtml;
 
-  // Keyboard
   const keyStates = getKeyboardStates();
   const kb = $('daily-keyboard');
   kb.innerHTML =
@@ -839,7 +1011,6 @@ function renderDailyAll() {
     btn.addEventListener('click', () => handleDailyKey(btn.dataset.kb));
   });
 
-  // Result Banner
   const banner = $('daily-result-banner');
   if (daily.status !== 'playing') {
     banner.classList.remove('hidden');
@@ -854,7 +1025,7 @@ function renderDailyAll() {
   }
 }
 
-function handleDailyKey(key) {
+async function handleDailyKey(key) {
   if (daily.status !== 'playing') return;
 
   if (key === 'SHIFT') {
@@ -891,38 +1062,45 @@ function handleDailyKey(key) {
     daily.shiftActive = false;
 
     const won = guess.every((ch, idx) => ch === daily.targetJamo[idx]);
+    let xpGain = 0;
+
     if (won) {
       daily.status = 'won';
       sound.playWin();
       setTimeout(() => sound.speakKorean(daily.targetWord.ko), 260);
-      addWordToBook(state, daily.targetWord);
-      if (!daily.isBonus) state.dailyWins = (state.dailyWins || 0) + 1;
-      recordActivity(state, daily.isBonus ? 25 : 50);
+      await collectWord(daily.targetWord);
+      if (!daily.isBonus) progress.dailyWins = (progress.dailyWins || 0) + 1;
+      xpGain = daily.isBonus ? 25 : 50;
       showToast(daily.isBonus ? '🎉 Bonus word solved! +25 XP' : '🎉 Daily K-Word Solved! +50 XP');
     } else if (daily.guesses.length >= MAX_DAILY_ROWS) {
       daily.status = 'lost';
       sound.playWrong();
       setTimeout(() => sound.speakKorean(daily.targetWord.ko), 260);
-      recordActivity(state, 10);
+      xpGain = 10;
       showToast(`The word was ${daily.targetWord.ko} (${daily.targetWord.en})`);
     } else {
       sound.playTap();
     }
 
-    if (!daily.isBonus) {
-      state.dailyState[daily.dateKey] = {
-        guesses: daily.guesses,
-        status: daily.status,
-      };
-      saveState(state);
+    if (!daily.isBonus && currentUser) {
+      try {
+        await persistDailyPlay(currentUser, daily.dateKey, daily.targetWord.ko, daily.guesses, daily.status);
+      } catch {
+        // Logged
+      }
     }
 
-    renderHeaderStats();
+    if (xpGain > 0) {
+      await commitProgress(xpGain);
+    } else {
+      renderHeaderStats();
+    }
+
     renderDailyAll();
+    updateSavePrompts();
     return;
   }
 
-  // Regular Jamo input
   if (daily.currentInput.length < DAILY_LEN) {
     daily.currentInput.push(key);
     daily.shiftActive = false;
@@ -945,14 +1123,72 @@ function buildDailyShareText() {
     : `Hangul Arcade — Daily K-Word #${daily.puzzleNum}`;
   const score = daily.status === 'won' ? `${daily.guesses.length}/${MAX_DAILY_ROWS}` : `X/${MAX_DAILY_ROWS}`;
 
-  return `${header} (${score}) 🔥${state.streak}\n${emojiRows}\nPlay free: ${SITE_CONFIG.siteUrl}`;
+  return `${header} (${score}) 🔥${progress.streak}\n${emojiRows}\nPlay free: ${getShareSiteUrl()}`;
+}
+
+// ============================================================================
+// MODE 4: GLOBAL LEADERBOARD
+// ============================================================================
+function renderLeaderboard() {
+  const container = $('leaderboard-list');
+  if (!leaderboardEntries || leaderboardEntries.length === 0) {
+    container.innerHTML = `
+      <div class="leader-empty">
+        <div style="font-size: 32px; margin-bottom: 8px;">🏆</div>
+        <strong>Be the first on the Global Leaderboard!</strong>
+        <p style="font-size: 13px; margin: 6px 0 0;">Play any mode and sign in with Google to set the #1 Hangul Arcade record.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const sorted = [...leaderboardEntries].sort((a, b) => {
+    const primary = (b[leaderboardSort] || 0) - (a[leaderboardSort] || 0);
+    if (primary !== 0) return primary;
+    return (b.xp || 0) - (a.xp || 0);
+  });
+
+  const medals = ['🥇', '🥈', '🥉'];
+  container.innerHTML = sorted
+    .slice(0, 25)
+    .map((entry, idx) => {
+      const isMe = currentUser && entry.ownerId === currentUser.uid;
+      const pos = medals[idx] || `#${idx + 1}`;
+      const safeName = escapeHtml(entry.displayName || 'Hangul Player');
+      const safeRank = escapeHtml(`${entry.rankBadge || '🌱'} ${entry.rankTitle || 'Hangul Rookie'}`);
+      return `
+        <div class="leader-row ${isMe ? 'is-me' : ''}">
+          <div class="leader-pos">${pos}</div>
+          <div>
+            <div class="leader-name">${safeName}${isMe ? ' (You)' : ''}</div>
+            <div class="leader-sub">${safeRank} · 🔥 ${entry.streak || 0}d streak</div>
+          </div>
+          <div class="leader-metric leader-secondary-col">
+            <strong>${entry.bestSpeedScore || 0}</strong>
+            <span>Speed Best</span>
+          </div>
+          <div class="leader-metric">
+            <strong>${entry.xp || 0} XP</strong>
+            <span>${entry.dailyWins || 0} Daily Wins</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 }
 
 // ============================================================================
 // Event Bindings & Physical Keyboard Shortcuts
 // ============================================================================
 function bindEvents() {
-  // Mode tabs
   document.querySelectorAll('.mode-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       sound.playTap();
@@ -960,7 +1196,6 @@ function bindEvents() {
     });
   });
 
-  // Header controls
   $('btn-open-guide').addEventListener('click', () => openModal('modal-guide'));
   $('footer-guide-link').addEventListener('click', (e) => {
     e.preventDefault();
@@ -969,13 +1204,21 @@ function bindEvents() {
   $('btn-open-words').addEventListener('click', () => openModal('modal-words'));
   $('btn-toggle-sound').addEventListener('click', () => {
     sound.setMuted(!sound.muted);
-    state.muted = sound.muted;
-    saveState(state);
     renderHeaderStats();
     showToast(sound.muted ? 'Sound muted' : 'Sound enabled 🔊');
   });
 
-  // Modal close handlers
+  // Google Sign-In & Sign-Out
+  $('btn-google-signin').addEventListener('click', triggerGoogleSignInAndSave);
+  $('btn-google-signout').addEventListener('click', async () => {
+    await signOutUser();
+    showToast('Signed out.');
+  });
+  document.querySelectorAll('[data-action="signin-save"]').forEach((btn) => {
+    btn.addEventListener('click', triggerGoogleSignInAndSave);
+  });
+
+  // Modals
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', closeAllModals);
   });
@@ -985,7 +1228,7 @@ function bindEvents() {
     });
   });
 
-  // Speed Read controls
+  // Speed Read
   document.querySelectorAll('[data-track]').forEach((btn) => {
     btn.addEventListener('click', () => {
       speed.track = btn.dataset.track;
@@ -1005,11 +1248,11 @@ function bindEvents() {
   });
   $('btn-speed-share').addEventListener('click', () => {
     const acc = speed.totalCount > 0 ? Math.round((speed.correctCount / speed.totalCount) * 100) : 0;
-    const text = `⚡ Hangul Arcade — Speed Read\nScore: ${speed.score} | Accuracy: ${acc}% | Max Combo: ${speed.maxCombo}x\nCan you read Korean faster than me?\n${SITE_CONFIG.siteUrl}`;
+    const text = `⚡ Hangul Arcade — Speed Read\nScore: ${speed.score} | Accuracy: ${acc}% | Max Combo: ${speed.maxCombo}x\nCan you read Korean faster than me?\n${getShareSiteUrl()}`;
     copyOrShare(text);
   });
 
-  // Syllable Craft controls
+  // Syllable Craft
   document.querySelectorAll('[data-tier]').forEach((btn) => {
     btn.addEventListener('click', () => {
       craft.tier = Number(btn.dataset.tier);
@@ -1029,7 +1272,7 @@ function bindEvents() {
   $('btn-craft-check').addEventListener('click', checkCraftAnswer);
   $('btn-craft-next').addEventListener('click', loadCraftPuzzle);
 
-  // Daily K-Word controls
+  // Daily K-Word
   $('toggle-daily-clue').addEventListener('change', renderDailyAll);
   $('btn-daily-speak').addEventListener('click', () => {
     if (daily.targetWord) sound.speakKorean(daily.targetWord.ko);
@@ -1038,7 +1281,16 @@ function bindEvents() {
   $('btn-daily-bonus').addEventListener('click', () => initDailyPuzzle(true));
   $('btn-daily-next-bonus').addEventListener('click', () => initDailyPuzzle(true));
 
-  // Global physical keyboard shortcuts
+  // Leaderboard sorting
+  document.querySelectorAll('[data-lb-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      leaderboardSort = btn.dataset.lbSort;
+      document.querySelectorAll('[data-lb-sort]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderLeaderboard();
+    });
+  });
+
+  // Global keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -1086,6 +1338,93 @@ function bindEvents() {
 }
 
 // ============================================================================
+// Auth & Live Data Subscriptions
+// ============================================================================
+function initCloudSync() {
+  // Public Global Leaderboard subscription (isPublic == true)
+  subscribeToLeaderboard(
+    (entries) => {
+      leaderboardEntries = entries;
+      renderLeaderboard();
+    },
+    () => {
+      $('leaderboard-list').innerHTML = `
+        <div class="leader-empty">
+          <strong>Rankings temporarily unavailable.</strong>
+          <p style="font-size: 13px; margin: 6px 0 0;">Play any mode and refresh in a moment.</p>
+        </div>
+      `;
+    }
+  );
+
+  // Authenticated user-scoped subscriptions
+  watchAuth((user) => {
+    currentUser = user;
+    if (unsubUserData) {
+      unsubUserData();
+      unsubUserData = null;
+    }
+
+    if (!user) {
+      // Reset view state on sign-out so previous user data isn't shown
+      progress.xp = 0;
+      progress.streak = 0;
+      progress.lastPlayedDate = null;
+      progress.bestSpeedScore = 0;
+      progress.bestCraftStreak = 0;
+      progress.dailyWins = 0;
+      progress.wordbook = {};
+      progress.hasUnsavedSessionProgress = false;
+      renderHeaderStats();
+      renderLeaderboard();
+      updateSavePrompts();
+      return;
+    }
+
+    let initialProfileHandled = false;
+    unsubUserData = subscribeToUserData(user, {
+      onProfile: async (cloudProfile) => {
+        if (!initialProfileHandled) {
+          initialProfileHandled = true;
+          if (progress.hasUnsavedSessionProgress || !cloudProfile) {
+            await flushSessionProgressToCloud(user, cloudProfile);
+          } else {
+            progress.xp = cloudProfile.xp || 0;
+            progress.streak = cloudProfile.streak || 0;
+            progress.lastPlayedDate = cloudProfile.lastPlayedDate || null;
+            progress.bestSpeedScore = cloudProfile.bestSpeedScore || 0;
+            progress.bestCraftStreak = cloudProfile.bestCraftStreak || 0;
+            progress.dailyWins = cloudProfile.dailyWins || 0;
+          }
+        } else if (cloudProfile) {
+          progress.xp = cloudProfile.xp || 0;
+          progress.streak = cloudProfile.streak || 0;
+          progress.lastPlayedDate = cloudProfile.lastPlayedDate || null;
+          progress.bestSpeedScore = cloudProfile.bestSpeedScore || 0;
+          progress.bestCraftStreak = cloudProfile.bestCraftStreak || 0;
+          progress.dailyWins = cloudProfile.dailyWins || 0;
+        }
+        renderHeaderStats();
+        renderLeaderboard();
+        updateSavePrompts();
+      },
+      onWordbook: (cloudBook) => {
+        progress.wordbook = { ...progress.wordbook, ...cloudBook };
+        renderHeaderStats();
+      },
+      onDailyPlay: (cloudDaily) => {
+        if (cloudDaily && !daily.isBonus) {
+          initDailyPuzzle(false, cloudDaily);
+        }
+      },
+    });
+
+    renderHeaderStats();
+    updateSavePrompts();
+  });
+}
+
+// ============================================================================
 // Boot
 // ============================================================================
 function init() {
@@ -1096,6 +1435,7 @@ function init() {
   loadCraftPuzzle();
   initDailyPuzzle(false);
   bindEvents();
+  initCloudSync();
 }
 
 init();

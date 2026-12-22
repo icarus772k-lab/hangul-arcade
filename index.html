@@ -4,18 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hangul Arcade (한글 아케이드) — Free Korean Alphabet &amp; Reading Games</title>
-  <meta name="description" content="Learn to read Korean Hangul in minutes through 3 free, addictive web games: Speed Read loanwords &amp; Seoul menus, Syllable Craft block builder, and Daily K-Word puzzle with native audio." />
+  <meta name="description" content="Learn to read Korean Hangul in minutes through 3 free, addictive web games: Speed Read loanwords &amp; Seoul menus, Syllable Craft block builder, Daily K-Word puzzle, and Global Rankings." />
   <meta name="keywords" content="learn hangul game, korean alphabet quiz, read korean practice, hangul wordle, korean menu reading game, hangul arcade" />
   <meta name="theme-color" content="#faf6f0" />
 
   <!-- Open Graph / Social Sharing -->
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Hangul Arcade — Learn Korean Hangul by Playing" />
-  <meta property="og:description" content="3 free bite-sized web games to read Korean fast: Speed Read, Syllable Craft &amp; Daily K-Word." />
-  <meta property="og:url" content="https://icarus772k-lab.github.io/hangul-arcade/" />
+  <meta property="og:description" content="3 free bite-sized web games to read Korean fast: Speed Read, Syllable Craft, Daily K-Word &amp; Global Rankings." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Hangul Arcade — Free Korean Reading Web Games" />
-  <meta name="twitter:description" content="Can you read a Korean café menu in 60 seconds? Play 3 free Hangul mini-games with audio." />
+  <meta name="twitter:description" content="Can you read a Korean café menu in 60 seconds? Play 3 free Hangul mini-games with audio and compete globally." />
 
   <!-- Inline SVG Favicon -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23d9432f'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-size='36' font-weight='800' font-family='sans-serif'%3E%ED%95%9C%3C/text%3E%3C/svg%3E" />
@@ -41,7 +40,7 @@
         "price": "0",
         "priceCurrency": "USD"
       },
-      "description": "Free interactive web arcade to learn reading Korean Hangul through Speed Read, Syllable Craft, and Daily K-Word puzzles."
+      "description": "Free interactive web arcade to learn reading Korean Hangul through Speed Read, Syllable Craft, Daily K-Word puzzles, and live global rankings."
     }
   </script>
 </head>
@@ -79,16 +78,39 @@
         <button type="button" class="icon-btn" id="btn-toggle-sound" aria-label="Toggle Sound">
           <span id="sound-icon" aria-hidden="true">🔊</span>
         </button>
+
+        <!-- Auth Controls -->
+        <button type="button" class="google-signin-btn" id="btn-google-signin">
+          <svg class="google-g-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.1A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.29 14.29A7.2 7.2 0 0 1 4.91 12c0-.8.14-1.57.38-2.29V6.61H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l4-3.1z"/>
+            <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76z"/>
+          </svg>
+          <span>Sign in</span>
+        </button>
+
+        <div class="user-pill hidden" id="user-signed-in-pill">
+          <span class="user-avatar-dot" id="user-avatar-initial">H</span>
+          <span id="user-display-name">Player</span>
+          <button type="button" id="btn-google-signout" style="font-size: 11px; font-weight: 800; color: var(--ink-secondary); margin-left: 4px;" title="Sign out">✕</button>
+        </div>
       </div>
     </div>
   </header>
 
   <main class="main-shell" id="top">
+    <!-- Popup / Embedded Preview Sign-In Fallback -->
+    <div class="auth-fallback-banner hidden" id="auth-fallback-banner" role="alert">
+      <span id="auth-fallback-msg">Sign-in popup was blocked in this preview. Open Hangul Arcade in a standalone browser tab to sign in with Google.</span>
+      <a href="#" id="auth-standalone-link" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In ↗</a>
+    </div>
+
     <!-- Compact Intro & Rank Bar -->
     <section class="intro-bar" aria-label="Player Progress">
       <div>
         <h1>Read Korean in Minutes.</h1>
-        <p>Pick a mode below — zero sign-up, instant audio, real Seoul words.</p>
+        <p>Play right away with instant native audio — sign in with Google anytime to save progress and join global rankings.</p>
       </div>
       <div class="rank-progress-wrap">
         <div class="rank-progress-label" id="rank-progress-label">0 / 150 XP to Jamo Explorer</div>
@@ -98,7 +120,7 @@
       </div>
     </section>
 
-    <!-- 3-Mode Arcade Switcher -->
+    <!-- 4-Mode Arcade Switcher -->
     <nav class="mode-nav" aria-label="Game Modes">
       <button type="button" class="mode-tab active" data-mode="speed" id="tab-speed">
         <div class="mode-tab-top">
@@ -106,7 +128,7 @@
           <span class="mode-badge">60s Rush</span>
         </div>
         <span class="mode-title">Speed Read</span>
-        <span class="mode-desc">Loanwords &amp; Seoul menus</span>
+        <span class="mode-desc">Loanwords &amp; menus</span>
       </button>
 
       <button type="button" class="mode-tab" data-mode="craft" id="tab-craft">
@@ -115,7 +137,7 @@
           <span class="mode-badge">Builder</span>
         </div>
         <span class="mode-title">Syllable Craft</span>
-        <span class="mode-desc">Snap letters into blocks</span>
+        <span class="mode-desc">Snap letter blocks</span>
       </button>
 
       <button type="button" class="mode-tab" data-mode="daily" id="tab-daily">
@@ -124,7 +146,16 @@
           <span class="mode-badge">Daily #</span>
         </div>
         <span class="mode-title">Daily K-Word</span>
-        <span class="mode-desc">5-letter Hangul puzzle</span>
+        <span class="mode-desc">5-letter puzzle</span>
+      </button>
+
+      <button type="button" class="mode-tab" data-mode="rankings" id="tab-rankings">
+        <div class="mode-tab-top">
+          <span class="mode-emoji" aria-hidden="true">🏆</span>
+          <span class="mode-badge">Global</span>
+        </div>
+        <span class="mode-title">Rankings</span>
+        <span class="mode-desc">Live leaderboard</span>
       </button>
     </nav>
 
@@ -214,6 +245,14 @@
             </div>
           </div>
 
+          <div class="save-prompt-bar hidden" id="speed-save-prompt">
+            <div>
+              <strong>Save your score &amp; join the Global Rankings</strong>
+              <span>Sign in with Google to keep your XP, streak, and collected words across devices.</span>
+            </div>
+            <button type="button" class="btn-teal" data-action="signin-save">Sign in with Google &amp; Save</button>
+          </div>
+
           <div class="review-list" id="summary-review-list"></div>
 
           <div class="craft-actions">
@@ -258,6 +297,14 @@
         </div>
 
         <div class="craft-hint-banner" id="craft-feedback"></div>
+
+        <div class="save-prompt-bar hidden" id="craft-save-prompt">
+          <div>
+            <strong>Keep your Syllable Craft XP &amp; Wordbook</strong>
+            <span>Sign in with Google to save your progress and appear on the leaderboard.</span>
+          </div>
+          <button type="button" class="btn-teal" data-action="signin-save">Sign in with Google &amp; Save</button>
+        </div>
       </div>
 
       <!-- ==================== MODE 3: DAILY K-WORD ==================== -->
@@ -303,6 +350,40 @@
             <button type="button" class="btn-secondary" id="btn-daily-next-bonus">🎲 Play Bonus Word</button>
           </div>
         </div>
+
+        <div class="save-prompt-bar hidden" id="daily-save-prompt">
+          <div>
+            <strong>Lock in your Daily K-Word streak</strong>
+            <span>Sign in with Google so your daily wins and streak stay saved.</span>
+          </div>
+          <button type="button" class="btn-teal" data-action="signin-save">Sign in with Google &amp; Save</button>
+        </div>
+      </div>
+
+      <!-- ==================== MODE 4: GLOBAL RANKINGS ==================== -->
+      <div class="panel" id="panel-rankings">
+        <div class="leaderboard-head">
+          <div>
+            <h2>🏆 Global Hangul Rankings</h2>
+            <p style="margin: 2px 0 0; font-size: 13px; color: var(--ink-secondary);">Live top players worldwide across all three arcade modes.</p>
+          </div>
+          <div class="tier-pills" role="group" aria-label="Sort leaderboard">
+            <button type="button" class="track-pill active" data-lb-sort="xp">★ Top XP</button>
+            <button type="button" class="track-pill" data-lb-sort="bestSpeedScore">⚡ Speed Read</button>
+          </div>
+        </div>
+
+        <div class="save-prompt-bar hidden" id="rankings-save-prompt" style="margin-top: 0; margin-bottom: 16px;">
+          <div>
+            <strong>Claim your spot on the Global Leaderboard</strong>
+            <span>Sign in with Google to publish your nickname, rank badge, and high scores.</span>
+          </div>
+          <button type="button" class="btn-teal" data-action="signin-save">Sign in with Google</button>
+        </div>
+
+        <div class="leaderboard-list" id="leaderboard-list">
+          <div class="leader-empty">Loading live rankings...</div>
+        </div>
       </div>
     </section>
 
@@ -312,11 +393,10 @@
 
   <footer class="site-footer">
     <div>
-      <strong>Hangul Arcade (한글 아케이드)</strong> · Free forever, open on GitHub.
+      <strong>Hangul Arcade (한글 아케이드)</strong> · Play &amp; Read Korean Worldwide.
     </div>
     <div style="display: flex; gap: 14px; flex-wrap: wrap;">
       <a href="#top" id="footer-guide-link">Hangul Chart</a>
-      <a href="https://github.com/icarus772k-lab/hangul-arcade" target="_blank" rel="noopener noreferrer">GitHub</a>
       <a href="#" id="footer-support-link" target="_blank" rel="noopener noreferrer">Support ☕</a>
     </div>
   </footer>
@@ -352,6 +432,6 @@
   <!-- Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="dist/app.bundle.js"></script>
 </body>
 </html>

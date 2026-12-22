@@ -1,8 +1,9 @@
 # 🇰🇷 Hangul Arcade (한글 아케이드)
 
-**Learn to read Korean Hangul through 3 fast, addictive web mini-games — zero sign-up, instant native audio, 100% static & free to host.**
+**Learn to read Korean Hangul through 3 fast, addictive web mini-games + live Global Rankings — instant native audio, Google Sign-In, cloud-synced Wordbook & daily streaks.**
 
-🌐 **Live Site (GitHub Pages):** `https://icarus772k-lab.github.io/hangul-arcade/`
+🌐 **Live App (Google Cloud Run):** `https://hangul-arcade-640011192792.asia-east1.run.app`
+📦 **GitHub Pages (Optional Static Mirror):** `https://icarus772k-lab.github.io/hangul-arcade/`
 
 ---
 
