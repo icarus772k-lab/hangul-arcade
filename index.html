@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hangul Arcade (한글 아케이드) — Free Korean Alphabet &amp; Reading Games</title>
+  <meta name="description" content="Learn to read Korean Hangul in minutes through 3 free, addictive web games: Speed Read loanwords &amp; Seoul menus, Syllable Craft block builder, and Daily K-Word puzzle with native audio." />
+  <meta name="keywords" content="learn hangul game, korean alphabet quiz, read korean practice, hangul wordle, korean menu reading game, hangul arcade" />
+  <meta name="theme-color" content="#faf6f0" />
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Hangul Arcade — Learn Korean Hangul by Playing" />
+  <meta property="og:description" content="3 free bite-sized web games to read Korean fast: Speed Read, Syllable Craft &amp; Daily K-Word." />
+  <meta property="og:url" content="https://icarus772k-lab.github.io/hangul-arcade/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Hangul Arcade — Free Korean Reading Web Games" />
+  <meta name="twitter:description" content="Can you read a Korean café menu in 60 seconds? Play 3 free Hangul mini-games with audio." />
+
+  <!-- Inline SVG Favicon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23d9432f'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-size='36' font-weight='800' font-family='sans-serif'%3E%ED%95%9C%3C/text%3E%3C/svg%3E" />
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+KR:wght@500;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="styles/main.css" />
+
+  <!-- Structured Data for Google Search -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Hangul Arcade",
+      "alternateName": "한글 아케이드",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Web",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "description": "Free interactive web arcade to learn reading Korean Hangul through Speed Read, Syllable Craft, and Daily K-Word puzzles."
+    }
+  </script>
+</head>
+<body>
+  <!-- Header -->
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#top" class="brand" id="brand-home">
+        <div class="brand-seal" aria-hidden="true">한</div>
+        <div class="brand-text">
+          <span class="brand-title">Hangul Arcade</span>
+          <span class="brand-sub">한글 아케이드 · Play &amp; Read Korean</span>
+        </div>
+      </a>
+
+      <div class="header-actions">
+        <div class="stat-chip" title="Daily Play Streak">
+          <span aria-hidden="true">🔥</span>
+          <span id="stat-streak">0</span>
+        </div>
+        <div class="stat-chip" title="Total Experience Points">
+          <span aria-hidden="true">★</span>
+          <span id="stat-xp">0 XP</span>
+        </div>
+        <div class="stat-chip rank-chip" id="stat-rank-chip">🌱 Hangul Rookie</div>
+
+        <button type="button" class="icon-btn" id="btn-open-guide" aria-label="Open Hangul Cheat Sheet">
+          <span aria-hidden="true">📖</span>
+          <span class="btn-label-desktop">Guide</span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-open-words" aria-label="Open Learned Wordbook">
+          <span aria-hidden="true">📚</span>
+          <span id="wordbook-count">0</span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-toggle-sound" aria-label="Toggle Sound">
+          <span id="sound-icon" aria-hidden="true">🔊</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-shell" id="top">
+    <!-- Compact Intro & Rank Bar -->
+    <section class="intro-bar" aria-label="Player Progress">
+      <div>
+        <h1>Read Korean in Minutes.</h1>
+        <p>Pick a mode below — zero sign-up, instant audio, real Seoul words.</p>
+      </div>
+      <div class="rank-progress-wrap">
+        <div class="rank-progress-label" id="rank-progress-label">0 / 150 XP to Jamo Explorer</div>
+        <div class="rank-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="rank-progressbar">
+          <div class="rank-bar-fill" id="rank-bar-fill"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Mode Arcade Switcher -->
+    <nav class="mode-nav" aria-label="Game Modes">
+      <button type="button" class="mode-tab active" data-mode="speed" id="tab-speed">
+        <div class="mode-tab-top">
+          <span class="mode-emoji" aria-hidden="true">⚡</span>
+          <span class="mode-badge">60s Rush</span>
+        </div>
+        <span class="mode-title">Speed Read</span>
+        <span class="mode-desc">Loanwords &amp; Seoul menus</span>
+      </button>
+
+      <button type="button" class="mode-tab" data-mode="craft" id="tab-craft">
+        <div class="mode-tab-top">
+          <span class="mode-emoji" aria-hidden="true">🧩</span>
+          <span class="mode-badge">Builder</span>
+        </div>
+        <span class="mode-title">Syllable Craft</span>
+        <span class="mode-desc">Snap letters into blocks</span>
+      </button>
+
+      <button type="button" class="mode-tab" data-mode="daily" id="tab-daily">
+        <div class="mode-tab-top">
+          <span class="mode-emoji" aria-hidden="true">📅</span>
+          <span class="mode-badge">Daily #</span>
+        </div>
+        <span class="mode-title">Daily K-Word</span>
+        <span class="mode-desc">5-letter Hangul puzzle</span>
+      </button>
+    </nav>
+
+    <!-- Main Interactive Stage -->
+    <section class="stage-card" aria-live="polite">
+      <!-- ==================== MODE 1: SPEED READ ==================== -->
+      <div class="panel active" id="panel-speed">
+        <div class="track-selector" role="group" aria-label="Choose vocabulary track">
+          <button type="button" class="track-pill active" data-track="loanwords">☕ Lv.1 Loanwords</button>
+          <button type="button" class="track-pill" data-track="menu">🍜 Lv.2 Café &amp; Travel</button>
+          <button type="button" class="track-pill" data-track="kculture">🎬 Lv.3 K-Pop &amp; Drama</button>
+          <button type="button" class="track-pill" data-track="all">🎲 All Mix</button>
+        </div>
+
+        <!-- Start View -->
+        <div id="speed-start" class="speed-start-box">
+          <div class="speed-start-preview">
+            <span class="preview-kr">커피</span>
+            <span class="preview-arrow" aria-hidden="true">→</span>
+            <div class="preview-en">
+              <strong>Coffee</strong>
+              <span>keo-pi · ㅋㅓ + ㅍㅣ</span>
+            </div>
+          </div>
+          <h2>Can you read Korean before the clock runs out?</h2>
+          <p>
+            Start with English loanwords like <strong>커피 (Coffee)</strong> and <strong>피자 (Pizza)</strong> for instant wins, then tackle real Seoul café menus and K-Drama phrases.
+          </p>
+          <button type="button" class="btn-primary" id="btn-speed-start">
+            ⚡ Start 60-Second Rush
+          </button>
+          <div style="margin-top: 12px; font-size: 12px; color: var(--ink-muted);">
+            Best Score: <strong id="speed-best-label">0</strong> · Keyboard shortcuts: <code>1–4</code>
+          </div>
+        </div>
+
+        <!-- Playing View -->
+        <div id="speed-play" class="hidden">
+          <div class="speed-hud">
+            <div class="hud-group">
+              <div class="hud-metric">⏱ <span id="speed-timer">60</span>s</div>
+              <div class="hud-metric">Score: <span id="speed-score">0</span></div>
+              <div class="hud-metric" id="speed-combo-box">🔥 <span id="speed-combo">0</span>x</div>
+            </div>
+            <div class="hud-group">
+              <label class="toggle-inline">
+                <input type="checkbox" id="toggle-speed-rom" checked />
+                Show pronunciation
+              </label>
+              <button type="button" class="btn-secondary" id="btn-speed-quit" style="padding: 6px 10px;">End</button>
+            </div>
+          </div>
+
+          <div class="timer-bar-track">
+            <div class="timer-bar-fill" id="speed-timer-bar"></div>
+          </div>
+
+          <div class="prompt-card">
+            <div class="prompt-word" id="speed-word">커피</div>
+            <div class="prompt-meta">
+              <span class="rom-pill" id="speed-rom">keo-pi</span>
+              <button type="button" class="speak-btn" id="btn-speed-speak">🔊 Listen</button>
+            </div>
+          </div>
+
+          <div class="choices-grid" id="speed-choices"></div>
+          <div class="speed-feedback" id="speed-feedback"></div>
+        </div>
+
+        <!-- Summary View -->
+        <div id="speed-summary" class="summary-box hidden">
+          <h2 id="summary-headline">Time’s Up! Great Run!</h2>
+          <p id="summary-subline" style="color: var(--ink-secondary); margin: 4px 0 0;"></p>
+
+          <div class="summary-score-grid">
+            <div class="summary-stat">
+              <strong id="summary-score">0</strong>
+              <span>Final Score</span>
+            </div>
+            <div class="summary-stat">
+              <strong id="summary-accuracy">0%</strong>
+              <span>Accuracy</span>
+            </div>
+            <div class="summary-stat">
+              <strong id="summary-best-combo">0x</strong>
+              <span>Max Combo</span>
+            </div>
+          </div>
+
+          <div class="review-list" id="summary-review-list"></div>
+
+          <div class="craft-actions">
+            <button type="button" class="btn-primary" id="btn-speed-replay">↻ Play Again</button>
+            <button type="button" class="btn-teal" id="btn-speed-share">📤 Share Score</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== MODE 2: SYLLABLE CRAFT ==================== -->
+      <div class="panel" id="panel-craft">
+        <div class="craft-top-bar">
+          <div class="tier-pills" role="group" aria-label="Syllable Craft Difficulty">
+            <button type="button" class="track-pill active" data-tier="1">Lv.1 Basic Blocks</button>
+            <button type="button" class="track-pill" data-tier="2">Lv.2 Final Consonants</button>
+            <button type="button" class="track-pill" data-tier="3">Lv.3 Real Words</button>
+          </div>
+          <div class="hud-metric">Streak: <strong id="craft-streak">0</strong> 🔥</div>
+        </div>
+
+        <div class="craft-target-box">
+          <div class="craft-target-en" id="craft-target-en">Coffee</div>
+          <div class="craft-target-meta">
+            <span class="rom-pill" id="craft-target-rom">keo-pi</span>
+            <button type="button" class="speak-btn" id="btn-craft-speak">🔊 Hear Target</button>
+            <button type="button" class="speak-btn" id="btn-craft-slow">🐢 Slow</button>
+          </div>
+
+          <div class="craft-assembly-zone">
+            <div class="assembled-preview empty" id="craft-preview">Tap tiles below</div>
+            <div class="jamo-slots" id="craft-slots"></div>
+          </div>
+        </div>
+
+        <div class="tile-bank" id="craft-bank"></div>
+
+        <div class="craft-actions">
+          <button type="button" class="btn-secondary" id="btn-craft-clear">⌫ Undo</button>
+          <button type="button" class="btn-secondary" id="btn-craft-hint">💡 Hint</button>
+          <button type="button" class="btn-primary" id="btn-craft-check">Check Block</button>
+          <button type="button" class="btn-teal hidden" id="btn-craft-next">Next Puzzle →</button>
+        </div>
+
+        <div class="craft-hint-banner" id="craft-feedback"></div>
+      </div>
+
+      <!-- ==================== MODE 3: DAILY K-WORD ==================== -->
+      <div class="panel" id="panel-daily">
+        <div class="daily-header">
+          <div class="daily-meta-left">
+            <span class="daily-number" id="daily-badge">Daily K-Word #1</span>
+            <button type="button" class="btn-secondary hidden" id="btn-daily-bonus" style="padding: 5px 10px; font-size: 12px;">🎲 Bonus Word</button>
+          </div>
+          <label class="toggle-inline">
+            <input type="checkbox" id="toggle-daily-clue" checked />
+            Beginner Clue
+          </label>
+        </div>
+
+        <div class="daily-clue-box" id="daily-clue-box">
+          <div class="daily-clue-text">
+            <span class="daily-clue-cat" id="daily-clue-cat">Food</span>
+            <span id="daily-clue-text">Loading clue...</span>
+          </div>
+          <button type="button" class="speak-btn hidden" id="btn-daily-speak">🔊 Hear Word</button>
+        </div>
+
+        <div class="daily-preview-bar">
+          <span style="font-size: 12px; color: var(--ink-muted); font-weight: 600;">Assembled Hangul:</span>
+          <span class="daily-live-pill" id="daily-live-preview">—</span>
+        </div>
+
+        <div class="daily-grid" id="daily-grid" role="grid" aria-label="Daily K-Word 6 by 5 puzzle grid"></div>
+
+        <div class="kr-keyboard" id="daily-keyboard" aria-label="Korean Hangul Keyboard"></div>
+
+        <div class="daily-result-banner hidden" id="daily-result-banner">
+          <div class="daily-result-word">
+            <span class="daily-result-kr" id="daily-result-kr">사랑</span>
+            <div>
+              <strong id="daily-result-en" style="display: block; font-size: 16px;">Love</strong>
+              <span id="daily-result-rom" style="font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted);">sa-rang</span>
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn-teal" id="btn-daily-share">📤 Share Result</button>
+            <button type="button" class="btn-secondary" id="btn-daily-next-bonus">🎲 Play Bonus Word</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Non-intrusive Monetization / Next-Step Resource Strip -->
+    <section class="resource-strip" id="resource-strip" aria-label="Korean Learning Resources"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div>
+      <strong>Hangul Arcade (한글 아케이드)</strong> · Free forever, open on GitHub.
+    </div>
+    <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+      <a href="#top" id="footer-guide-link">Hangul Chart</a>
+      <a href="https://github.com/icarus772k-lab/hangul-arcade" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="#" id="footer-support-link" target="_blank" rel="noopener noreferrer">Support ☕</a>
+    </div>
+  </footer>
+
+  <!-- ==================== MODAL: HANGUL GUIDE ==================== -->
+  <div class="modal-backdrop" id="modal-guide" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <h2 id="guide-title">📖 1-Minute Hangul Cheat Sheet</h2>
+          <p style="margin: 2px 0 0; font-size: 12px; color: var(--ink-muted);">Tap any letter to hear native Korean pronunciation.</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="modal-guide">✕ Close</button>
+      </div>
+      <div class="modal-body" id="guide-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: LEARNED WORDBOOK ==================== -->
+  <div class="modal-backdrop" id="modal-words" role="dialog" aria-modal="true" aria-labelledby="words-title">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <h2 id="words-title">📚 My Collected Korean Words</h2>
+          <p style="margin: 2px 0 0; font-size: 12px; color: var(--ink-muted);">Every word you master is saved here for audio review.</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="modal-words">✕ Close</button>
+      </div>
+      <div class="modal-body" id="words-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
