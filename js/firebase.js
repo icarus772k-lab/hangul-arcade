@@ -19,6 +19,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { SITE_CONFIG } from './config.js';
 
 // Normalize 127.0.0.1 to localhost on load so Google Sign-In popup works locally
 export function ensureLocalhostOrigin() {
@@ -34,8 +35,18 @@ export function ensureLocalhostOrigin() {
 
 export function getStandaloneUrl() {
   const u = new URL(window.location.href);
-  if (u.hostname === '127.0.0.1') u.hostname = 'localhost';
-  return u.toString();
+  if (u.hostname === '127.0.0.1') {
+    u.hostname = 'localhost';
+    return u.toString();
+  }
+  if (
+    u.hostname === 'localhost' ||
+    u.hostname.endsWith('.cloud.run') ||
+    u.hostname.endsWith('.run.app')
+  ) {
+    return u.toString();
+  }
+  return SITE_CONFIG.siteUrl;
 }
 
 export function isEmbeddedIframe() {

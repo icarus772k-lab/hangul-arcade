@@ -72,7 +72,10 @@ function showToast(msg, duration = 2400) {
 }
 
 function getShareSiteUrl() {
-  if (typeof window !== 'undefined' && window.location.origin.startsWith('http') && !window.location.hostname.includes('localhost')) {
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.cloud.run') || window.location.hostname.endsWith('.run.app'))
+  ) {
     return window.location.origin;
   }
   return SITE_CONFIG.siteUrl;
