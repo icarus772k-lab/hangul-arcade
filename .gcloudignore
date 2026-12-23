@@ -12,3 +12,4 @@ coverage/
 *.tsbuildinfo
 README.md
 *.zip
+*.pdf

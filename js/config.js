@@ -18,11 +18,11 @@ export const SITE_CONFIG = {
     },
     cheatSheetProduct: {
       label: 'Printable Hangul Cheat Sheet PDF',
-      sublabel: 'All 40 letters + 100 travel words on 1 page',
-      url: 'https://buymeacoffee.com/',
+      sublabel: 'All 36 letters + 60 Seoul travel words · Support the creator',
+      url: 'https://buymeacoffee.com/icarus772k',
       badge: 'GUIDE',
     },
-    supportUrl: 'https://buymeacoffee.com/',
+    supportUrl: 'https://buymeacoffee.com/icarus772k',
     // Optional Google AdSense client ID (e.g. 'ca-pub-XXXXXXXXXXXXXXXX')
     adsenseClientId: '',
   },
