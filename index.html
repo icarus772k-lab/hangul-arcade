@@ -184,6 +184,13 @@
           <p>
             Start with English loanwords like <strong>커피 (Coffee)</strong> and <strong>피자 (Pizza)</strong> for instant wins, then tackle real Seoul café menus and K-Drama phrases.
           </p>
+          <div class="rom-toggle-bar">
+            <label class="rom-toggle-pill" for="toggle-speed-rom-start">
+              <input type="checkbox" id="toggle-speed-rom-start" checked />
+              <span>Show Romanization <code style="font-size:11px;">(keo-pi)</code></span>
+            </label>
+            <span class="rom-toggle-hint" id="speed-rom-start-hint">Turn OFF for pure Hangul reading practice</span>
+          </div>
           <button type="button" class="btn-primary" id="btn-speed-start">
             ⚡ Start 60-Second Rush
           </button>
@@ -201,9 +208,9 @@
               <div class="hud-metric" id="speed-combo-box">🔥 <span id="speed-combo">0</span>x</div>
             </div>
             <div class="hud-group">
-              <label class="toggle-inline">
+              <label class="rom-toggle-pill compact" for="toggle-speed-rom">
                 <input type="checkbox" id="toggle-speed-rom" checked />
-                Show pronunciation
+                <span>Romanization</span>
               </label>
               <button type="button" class="btn-secondary" id="btn-speed-quit" style="padding: 6px 10px;">End</button>
             </div>

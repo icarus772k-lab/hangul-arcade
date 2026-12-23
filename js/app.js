@@ -456,9 +456,10 @@ function getSpeedPool(track) {
 function updateTrackPreview() {
   const p = TRACK_PREVIEWS[speed.track];
   const box = document.querySelector('.speed-start-preview');
+  const showRom = $('toggle-speed-rom-start') ? $('toggle-speed-rom-start').checked : true;
   box.querySelector('.preview-kr').textContent = p.ko;
   box.querySelector('.preview-en strong').textContent = p.en;
-  box.querySelector('.preview-en span').textContent = p.rom;
+  box.querySelector('.preview-en span').textContent = showRom ? p.rom : 'Pure Hangul mode (romanization hidden)';
 }
 
 function stopSpeedTimer() {
@@ -1246,8 +1247,27 @@ function bindEvents() {
   $('btn-speed-speak').addEventListener('click', () => {
     if (speed.currentWord) sound.speakKorean(speed.currentWord.ko);
   });
+  const syncRomanizationToggles = (show) => {
+    $('toggle-speed-rom').checked = show;
+    $('toggle-speed-rom-start').checked = show;
+    $('speed-rom').classList.toggle('hidden', !show);
+    const previewSpan = document.querySelector('.speed-start-preview .preview-en span');
+    if (previewSpan) {
+      const p = TRACK_PREVIEWS[speed.track];
+      previewSpan.textContent = show ? p.rom : 'Pure Hangul mode (romanization hidden)';
+    }
+    const hintEl = $('speed-rom-start-hint');
+    if (hintEl) {
+      hintEl.textContent = show
+        ? 'Turn OFF for pure Hangul reading practice'
+        : 'Pure Hangul Mode ON — read without romanization!';
+    }
+  };
   $('toggle-speed-rom').addEventListener('change', () => {
-    $('speed-rom').classList.toggle('hidden', !$('toggle-speed-rom').checked);
+    syncRomanizationToggles($('toggle-speed-rom').checked);
+  });
+  $('toggle-speed-rom-start').addEventListener('change', () => {
+    syncRomanizationToggles($('toggle-speed-rom-start').checked);
   });
   $('btn-speed-share').addEventListener('click', () => {
     const acc = speed.totalCount > 0 ? Math.round((speed.correctCount / speed.totalCount) * 100) : 0;
