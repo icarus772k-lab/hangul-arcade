@@ -1,0 +1,43 @@
+name: Deploy Hangul Arcade to Itch.io
+
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+jobs:
+  deploy-itch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies & build bundle
+        run: |
+          npm install
+          npm run build
+
+      - name: Prepare clean HTML5 upload folder
+        run: |
+          mkdir -p itch-build/styles itch-build/dist
+          cp index.html itch-build/index.html
+          cp styles/main.css itch-build/styles/main.css
+          cp dist/app.bundle.js itch-build/dist/app.bundle.js
+
+      - name: Download & run butler push to Itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "BUTLER_API_KEY secret is not set yet. Add it in GitHub Repo Settings -> Secrets -> Actions."
+            exit 0
+          fi
+          curl -L -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip butler.zip
+          chmod +x butler
+          ./butler push itch-build icarus772k-lab/hangul-arcade:html5
