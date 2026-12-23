@@ -6,7 +6,7 @@ export const SITE_CONFIG = {
   brandName: 'Hangul Arcade',
   koreanName: '한글 아케이드',
   siteUrl: 'https://hangul-arcade.cloud.run',
-  tagline: 'Learn to read Korean Hangul through 3 fast, addictive web games.',
+  tagline: 'Learn to read Korean Hangul through 5 fast, addictive web games.',
   // Set `enabled: true` and paste your live links/IDs when ready to monetize:
   monetization: {
     showResourceCard: true,
@@ -17,8 +17,8 @@ export const SITE_CONFIG = {
       badge: 'NEXT STEP',
     },
     cheatSheetProduct: {
-      label: 'Printable Hangul Cheat Sheet PDF',
-      sublabel: 'All 36 letters + 60 Seoul travel words · Support the creator',
+      label: 'Printable Hangul Cheat Sheet PDF (v2.0)',
+      sublabel: '3-page PDF: 36 letters, 60 Seoul words, Kiosk & Sound Battle guide',
       url: 'https://buymeacoffee.com/icarus772k',
       badge: 'GUIDE',
     },
