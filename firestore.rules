@@ -1,10 +1,10 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection playerProfiles (ID: {uid}) -> fields: ownerId (string, required, immutable, <=128), displayName (string, 1..40, single-line no '@'), xp (int, 0..1000000, monotonic), streak (int, 0..10000), lastPlayedDate (string, YYYY-MM-DD), bestSpeedScore (int, 0..10000, monotonic), bestCraftStreak (int, 0..10000, monotonic), dailyWins (int, 0..10000, monotonic), updatedAt (timestamp, == request.time)
+// - Collection playerProfiles (ID: {uid}) -> fields: ownerId (string, required, immutable, <=128), displayName (string, 1..40, single-line no '@'), xp (int, 0..1000000, monotonic), streak (int, 0..10000), lastPlayedDate (string, YYYY-MM-DD), bestSpeedScore (int, 0..10000, monotonic), bestCraftStreak (int, 0..10000, monotonic), dailyWins (int, 0..10000, monotonic), countryFlag (optional string, curated flag emoji allowlist for v1.0/v2.0 compatibility), updatedAt (timestamp, == request.time)
 // - Collection wordbookEntries (ID: {uid}_{ko}) -> fields: ownerId (string, required, immutable, <=128), ko (string, required, immutable, <=20), rom (string, <=50), en (string, required, <=60), hits (int, 1..10000, monotonic), updatedAt (timestamp, == request.time)
 // - Collection dailyPlays (ID: {uid}_{dateKey}) -> fields: ownerId (string, required, immutable, <=128), dateKey (string, required, immutable, YYYY-MM-DD), wordKo (string, required, immutable, <=10), guessesJson (string, 2..600), status (enum: playing|won|lost), attempts (int, 0..6, monotonic), updatedAt (timestamp, == request.time)
-// - Collection leaderboardEntries (ID: {uid}) -> PII-free public rankings: ownerId (string, required, immutable, <=128), displayName (string, 1..40, single-line no '@'), rankTitle & rankBadge (strictly matched to xp threshold), xp (int, 0..1000000, monotonic), bestSpeedScore (int, 0..10000, monotonic), streak (int, 0..10000), dailyWins (int, 0..10000, monotonic), isPublic (bool, == true), updatedAt (timestamp, == request.time)
+// - Collection leaderboardEntries (ID: {uid}) -> PII-free public rankings: ownerId (string, required, immutable, <=128), displayName (string, 1..40, single-line no '@'), rankTitle & rankBadge (strictly matched to xp threshold), countryFlag (optional string, curated flag emoji allowlist for v1.0/v2.0 compatibility), xp (int, 0..1000000, monotonic), bestSpeedScore (int, 0..10000, monotonic), streak (int, 0..10000), dailyWins (int, 0..10000, monotonic), isPublic (bool, == true), updatedAt (timestamp, == request.time)
 //
 // Access Matrix:
 // - playerProfiles: get/delete: owner only; list: denied; create/update: owner only with schema, immutability, and monotonic high-water checks.
@@ -47,6 +47,14 @@ service cloud.firestore {
         && val.matches('^[^@\\r\\n]+$');
     }
 
+    function isValidCountryFlag(val) {
+      return val is string
+        && val in [
+          '🌍', '🇺🇸', '🇰🇷', '🇯🇵', '🇬🇧', '🇨🇦', '🇦🇺', '🇧🇷', '🇲🇽', '🇪🇸',
+          '🇮🇩', '🇵🇭', '🇻🇳', '🇹🇭', '🇸🇬', '🇹🇼', '🇫🇷', '🇩🇪', '🇮🇳'
+        ];
+    }
+
     function isValidRankForXp(xp, title, badge) {
       return (xp < 150 && title == 'Hangul Rookie' && badge == '🌱')
         || (xp >= 150 && xp < 400 && title == 'Jamo Explorer' && badge == '🧭')
@@ -63,7 +71,7 @@ service cloud.firestore {
         ])
         && hasOnlyAllowedFields([
           'ownerId', 'displayName', 'xp', 'streak', 'lastPlayedDate',
-          'bestSpeedScore', 'bestCraftStreak', 'dailyWins', 'updatedAt'
+          'bestSpeedScore', 'bestCraftStreak', 'dailyWins', 'countryFlag', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && isSafeDisplayName(data.displayName)
@@ -73,6 +81,7 @@ service cloud.firestore {
         && data.bestSpeedScore is int && data.bestSpeedScore >= 0 && data.bestSpeedScore <= 10000
         && data.bestCraftStreak is int && data.bestCraftStreak >= 0 && data.bestCraftStreak <= 10000
         && data.dailyWins is int && data.dailyWins >= 0 && data.dailyWins <= 10000
+        && (!('countryFlag' in data) || isValidCountryFlag(data.countryFlag))
         && data.updatedAt == request.time;
     }
 
@@ -105,13 +114,14 @@ service cloud.firestore {
           'bestSpeedScore', 'streak', 'dailyWins', 'isPublic', 'updatedAt'
         ])
         && hasOnlyAllowedFields([
-          'ownerId', 'displayName', 'rankTitle', 'rankBadge', 'xp',
+          'ownerId', 'displayName', 'rankTitle', 'rankBadge', 'countryFlag', 'xp',
           'bestSpeedScore', 'streak', 'dailyWins', 'isPublic', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && isSafeDisplayName(data.displayName)
         && data.xp is int && data.xp >= 0 && data.xp <= 1000000
         && isValidRankForXp(data.xp, data.rankTitle, data.rankBadge)
+        && (!('countryFlag' in data) || isValidCountryFlag(data.countryFlag))
         && data.bestSpeedScore is int && data.bestSpeedScore >= 0 && data.bestSpeedScore <= 10000
         && data.streak is int && data.streak >= 0 && data.streak <= 10000
         && data.dailyWins is int && data.dailyWins >= 0 && data.dailyWins <= 10000

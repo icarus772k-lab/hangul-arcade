@@ -8,6 +8,8 @@ import {
   isVowel,
 } from './hangul.js';
 import { CRAFT_PUZZLES, DAILY_WORDS, SPEED_READ_WORDS } from './words.js';
+import { COUNTRY_FLAGS, I18N } from './i18n.js';
+import { KIOSK_MISSIONS, SOUND_ROUNDS } from './v2-data.js';
 import { sound } from './audio.js';
 import {
   ensureLocalhostOrigin,
@@ -27,14 +29,14 @@ import {
   watchAuth,
 } from './firebase.js';
 
-// Redirect 127.0.0.1 -> localhost immediately if running locally
 ensureLocalhostOrigin();
 
 // ============================================================================
-// App State (Cloud-Backed via Firestore when Signed In; Ephemeral Session Before Sign-In)
+// App State
 // ============================================================================
 let currentUser = null;
 let unsubUserData = null;
+let currentLang = 'en';
 
 const progress = {
   xp: 0,
@@ -43,16 +45,22 @@ const progress = {
   bestSpeedScore: 0,
   bestCraftStreak: 0,
   dailyWins: 0,
-  wordbook: {}, // { '커피': { ko, rom, en, hits } }
+  countryFlag: '🌍',
+  wordbook: {},
   hasUnsavedSessionProgress: false,
 };
 
 let leaderboardEntries = [];
-let leaderboardSort = 'xp'; // 'xp' | 'bestSpeedScore'
-let activeMode = 'speed'; // 'speed' | 'craft' | 'daily' | 'rankings'
+let leaderboardSort = 'xp';
+let activeMode = 'speed';
+let activeChallenge = null; // { mode, track, score, from, beaten }
 let toastTimer = null;
 
 const $ = (id) => document.getElementById(id);
+
+function t(key) {
+  return I18N[currentLang]?.[key] || I18N.en[key] || key;
+}
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -93,7 +101,7 @@ async function copyOrShare(text, title = SITE_CONFIG.brandName) {
   }
   try {
     await navigator.clipboard.writeText(text);
-    showToast('Copied result to clipboard! Paste anywhere to challenge friends.');
+    showToast('Copied to clipboard! Paste anywhere to challenge friends.');
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -101,8 +109,117 @@ async function copyOrShare(text, title = SITE_CONFIG.brandName) {
     ta.select();
     document.execCommand('copy');
     ta.remove();
-    showToast('Copied result to clipboard!');
+    showToast('Copied to clipboard!');
   }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+// ============================================================================
+// Multi-Language (EN / JA / ES) & Smart Monetization CTAs
+// ============================================================================
+function applyLanguage(lang) {
+  currentLang = I18N[lang] ? lang : 'en';
+  document.documentElement.lang = currentLang;
+
+  document.querySelectorAll('.lang-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.lang === currentLang);
+  });
+
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n;
+    if (t(key)) el.textContent = t(key);
+  });
+
+  renderSmartCtas();
+  if (kiosk.running && kiosk.current) {
+    $('kiosk-mission-text').textContent = kiosk.current.mission[currentLang] || kiosk.current.mission.en;
+  }
+  const romChecked = $('toggle-speed-rom-start')?.checked ?? true;
+  if ($('speed-rom-start-hint')) {
+    $('speed-rom-start-hint').textContent = romChecked ? t('romHintOn') : t('romHintOff');
+  }
+}
+
+function renderSmartCtas() {
+  const m = SITE_CONFIG.monetization;
+  document.querySelectorAll('[data-smart-cta="tutor"]').forEach((box) => {
+    box.innerHTML = `
+      <div>
+        <strong>🗣️ ${escapeHtml(t('tutorCtaTitle'))}</strong>
+        <span>${escapeHtml(t('tutorCtaSub'))}</span>
+      </div>
+      <a class="smart-cta-btn" href="${m.affiliateTutor.url}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('tutorCtaBtn'))}</a>
+    `;
+  });
+
+  document.querySelectorAll('[data-smart-cta="pdf"]').forEach((box) => {
+    box.innerHTML = `
+      <div>
+        <strong>🖨️ ${escapeHtml(t('pdfCtaTitle'))}</strong>
+        <span>${escapeHtml(t('pdfCtaSub'))}</span>
+      </div>
+      <a class="smart-cta-btn" href="${m.cheatSheetProduct.url}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('pdfCtaBtn'))}</a>
+    `;
+  });
+}
+
+// ============================================================================
+// Friend Challenge Links (?mode=speed&track=menu&challenge=145&from=Alex)
+// ============================================================================
+function parseIncomingChallenge() {
+  const params = new URLSearchParams(window.location.search);
+  const score = Number(params.get('challenge'));
+  const mode = params.get('mode') || 'speed';
+  if (!score || Number.isNaN(score) || score <= 0) return;
+
+  const from = (params.get('from') || 'A friend').slice(0, 24);
+  const track = params.get('track') || 'loanwords';
+  activeChallenge = { mode, track, score, from, beaten: false };
+
+  const banner = $('challenge-banner');
+  banner.classList.remove('hidden', 'beaten');
+  if (mode === 'sound') {
+    $('challenge-banner-title').textContent = `⚔️ ${from} scored ${score}/10 in Sound Battle!`;
+    $('challenge-banner-sub').textContent = 'Can your ears beat their Korean listening score?';
+    switchMode('sound');
+  } else {
+    $('challenge-banner-title').textContent = `⚔️ ${from} scored ${score} in Speed Read!`;
+    $('challenge-banner-sub').textContent = 'Tap Start 60-Second Rush to beat their record!';
+    if (TRACK_PREVIEWS[track]) {
+      speed.track = track;
+      document.querySelectorAll('[data-track]').forEach((b) => b.classList.toggle('active', b.dataset.track === track));
+      updateTrackPreview();
+    }
+    switchMode('speed');
+  }
+}
+
+function checkChallengeVictory(mode, achievedScore) {
+  if (!activeChallenge || activeChallenge.mode !== mode) return;
+  if (achievedScore > activeChallenge.score) {
+    activeChallenge.beaten = true;
+    const banner = $('challenge-banner');
+    banner.classList.remove('hidden');
+    banner.classList.add('beaten');
+    $('challenge-banner-title').textContent = `🏆 YOU BEAT ${activeChallenge.from.toUpperCase()}’S CHALLENGE!`;
+    $('challenge-banner-sub').textContent = `You scored ${achievedScore} vs ${activeChallenge.score}! Share your new challenge link back!`;
+    showToast(`🏆 Challenge Beaten! ${achievedScore} > ${activeChallenge.score}!`, 3200);
+  }
+}
+
+function buildChallengeLink(mode, score, track = '') {
+  const from = currentUser ? getSafeDisplayName(currentUser).split(' ')[0] : 'Player';
+  const base = getShareSiteUrl();
+  const qs = new URLSearchParams({ mode, challenge: String(score), from });
+  if (track) qs.set('track', track);
+  return `${base}/?${qs.toString()}`;
 }
 
 // ============================================================================
@@ -140,13 +257,13 @@ async function collectWord(wordObj) {
   const nextHits = (existing?.hits || 0) + 1;
   progress.wordbook[wordObj.ko] = {
     ko: wordObj.ko,
-    rom: wordObj.rom,
-    en: wordObj.en,
+    rom: wordObj.rom || '',
+    en: wordObj.en || wordObj.ko,
     hits: nextHits,
   };
   if (currentUser) {
     try {
-      await persistWordbookEntry(currentUser, wordObj, nextHits);
+      await persistWordbookEntry(currentUser, progress.wordbook[wordObj.ko], nextHits);
     } catch {
       // Logged via structured FirestoreErrorInfo
     }
@@ -156,7 +273,6 @@ async function collectWord(wordObj) {
   renderHeaderStats();
 }
 
-// Flush current session's unsaved scores/words/daily play to Firestore right after sign-in
 async function flushSessionProgressToCloud(user, existingCloudProfile) {
   const today = getTodayUTC();
   const merged = {
@@ -166,14 +282,14 @@ async function flushSessionProgressToCloud(user, existingCloudProfile) {
     bestSpeedScore: Math.max(existingCloudProfile?.bestSpeedScore || 0, progress.bestSpeedScore || 0),
     bestCraftStreak: Math.max(existingCloudProfile?.bestCraftStreak || 0, progress.bestCraftStreak || 0),
     dailyWins: Math.max(existingCloudProfile?.dailyWins || 0, progress.dailyWins || 0),
+    countryFlag: progress.countryFlag !== '🌍' ? progress.countryFlag : existingCloudProfile?.countryFlag || '🌍',
   };
 
   if (progress.hasUnsavedSessionProgress || !existingCloudProfile) {
     Object.assign(progress, merged);
     await syncProfileAndLeaderboard(user, progress);
 
-    const wordsToSave = Object.values(progress.wordbook);
-    for (const w of wordsToSave) {
+    for (const w of Object.values(progress.wordbook)) {
       await persistWordbookEntry(user, w, w.hits);
     }
 
@@ -194,8 +310,7 @@ async function triggerGoogleSignInAndSave() {
   }
 
   const fallbackBanner = $('auth-fallback-banner');
-  const standaloneLink = $('auth-standalone-link');
-  standaloneLink.href = getStandaloneUrl();
+  $('auth-standalone-link').href = getStandaloneUrl();
 
   if (isEmbeddedIframe()) {
     fallbackBanner.classList.remove('hidden');
@@ -217,7 +332,7 @@ async function triggerGoogleSignInAndSave() {
 }
 
 // ============================================================================
-// Header, Rank, Auth UI, Resources & Modals
+// Header, Rank, Flag Picker, Resources & Modals
 // ============================================================================
 function renderHeaderStats() {
   $('stat-streak').textContent = String(progress.streak || 0);
@@ -241,19 +356,44 @@ function renderHeaderStats() {
   $('sound-icon').textContent = sound.muted ? '🔇' : '🔊';
   soundBtn.classList.toggle('muted', sound.muted);
 
-  // Auth Controls
   const signInBtn = $('btn-google-signin');
   const userPill = $('user-signed-in-pill');
   if (currentUser) {
     const name = getSafeDisplayName(currentUser);
     signInBtn.classList.add('hidden');
     userPill.classList.remove('hidden');
-    $('user-display-name').textContent = name.split(' ')[0].slice(0, 14);
+    $('user-display-name').textContent = `${progress.countryFlag || '🌍'} ${name.split(' ')[0].slice(0, 12)}`;
     $('user-avatar-initial').textContent = name.charAt(0).toUpperCase();
   } else {
     signInBtn.classList.remove('hidden');
     userPill.classList.add('hidden');
   }
+}
+
+function renderFlagPicker() {
+  const wrap = $('flag-buttons-wrap');
+  wrap.innerHTML = COUNTRY_FLAGS.map(
+    (c) => `
+      <button type="button" class="flag-btn ${progress.countryFlag === c.flag ? 'active' : ''}" data-flag="${c.flag}" title="${c.name}">
+        ${c.flag}
+      </button>
+    `
+  ).join('');
+
+  wrap.querySelectorAll('.flag-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      progress.countryFlag = btn.dataset.flag;
+      sound.playTap();
+      renderFlagPicker();
+      renderHeaderStats();
+      if (currentUser) {
+        await commitProgress(0);
+        showToast(`Flag updated to ${progress.countryFlag}!`);
+      } else {
+        showToast(`Flag selected (${progress.countryFlag}) — sign in to publish on leaderboard!`);
+      }
+    });
+  });
 }
 
 function updateSavePrompts() {
@@ -343,7 +483,7 @@ function renderWordbookModal() {
       <div style="text-align:center; padding: 36px 16px; color: var(--ink-secondary);">
         <div style="font-size: 36px; margin-bottom: 10px;">📚</div>
         <strong>No words collected yet!</strong>
-        <p style="font-size: 13px; margin-top: 6px;">Play Speed Read, Syllable Craft, or Daily K-Word to build your personal Korean vocabulary book.</p>
+        <p style="font-size: 13px; margin-top: 6px;">Play any Hangul Arcade mode to build your personal Korean vocabulary book.</p>
       </div>
     `;
     return;
@@ -417,11 +557,15 @@ function switchMode(mode) {
     $('speed-play').classList.add('hidden');
     $('speed-start').classList.remove('hidden');
   }
+  if (mode !== 'kiosk' && kiosk.timerId) {
+    clearInterval(kiosk.timerId);
+    kiosk.timerId = null;
+  }
   updateSavePrompts();
 }
 
 // ============================================================================
-// MODE 1: SPEED READ (60-Second Arcade Rush)
+// MODE 1: SPEED READ
 // ============================================================================
 const speed = {
   track: 'loanwords',
@@ -493,9 +637,7 @@ function startSpeedGame() {
   speed.timerId = setInterval(() => {
     speed.timeLeft = Math.max(0, speed.timeLeft - 1);
     updateSpeedHud();
-    if (speed.timeLeft <= 0) {
-      finishSpeedGame();
-    }
+    if (speed.timeLeft <= 0) finishSpeedGame();
   }, 1000);
 }
 
@@ -512,9 +654,7 @@ function updateSpeedHud() {
 }
 
 function nextSpeedQuestion() {
-  if (speed.queue.length === 0) {
-    speed.queue = shuffle(getSpeedPool(speed.track));
-  }
+  if (speed.queue.length === 0) speed.queue = shuffle(getSpeedPool(speed.track));
   const word = speed.queue.pop();
   speed.currentWord = word;
   speed.locked = false;
@@ -589,7 +729,6 @@ function handleSpeedAnswer(index) {
   }
 
   updateSpeedHud();
-
   setTimeout(() => {
     if (speed.running) nextSpeedQuestion();
   }, isRight ? 480 : 1050);
@@ -605,6 +744,8 @@ async function finishSpeedGame() {
   if (speed.score > (progress.bestSpeedScore || 0)) {
     progress.bestSpeedScore = speed.score;
   }
+
+  checkChallengeVictory('speed', speed.score);
 
   $('speed-play').classList.add('hidden');
   $('speed-summary').classList.remove('hidden');
@@ -647,7 +788,7 @@ async function finishSpeedGame() {
 }
 
 // ============================================================================
-// MODE 2: SYLLABLE CRAFT (Jamo Block Builder)
+// MODE 2: SYLLABLE CRAFT
 // ============================================================================
 const craft = {
   tier: 1,
@@ -665,9 +806,7 @@ const DISTRACTOR_VOWELS = ['ㅏ', 'ㅓ', 'ㅗ', 'ㅜ', 'ㅡ', 'ㅣ', 'ㅐ', 'ㅕ
 
 function loadCraftPuzzle() {
   const pool = CRAFT_PUZZLES.filter((p) => p.tier === craft.tier);
-  if (craft.queue.length === 0) {
-    craft.queue = shuffle(pool);
-  }
+  if (craft.queue.length === 0) craft.queue = shuffle(pool);
   const puzzle = craft.queue.pop();
   craft.current = puzzle;
   craft.targetJamo = decomposeWord(puzzle.ko);
@@ -770,19 +909,17 @@ function undoCraftTile() {
 function giveCraftHint() {
   if (craft.solved) return;
   let idx = 0;
-  while (idx < craft.placed.length && craft.placed[idx].jamo === craft.targetJamo[idx]) {
-    idx++;
-  }
+  while (idx < craft.placed.length && craft.placed[idx].jamo === craft.targetJamo[idx]) idx++;
   if (idx >= craft.targetJamo.length) return;
 
   while (craft.placed.length > idx) {
     const removed = craft.placed.pop();
-    const t = craft.bankTiles.find((x) => x.id === removed.tileId);
-    if (t) t.used = false;
+    const item = craft.bankTiles.find((x) => x.id === removed.tileId);
+    if (item) item.used = false;
   }
 
   const wantedJamo = craft.targetJamo[idx];
-  const matchTile = craft.bankTiles.find((t) => !t.used && t.jamo === wantedJamo);
+  const matchTile = craft.bankTiles.find((x) => !x.used && x.jamo === wantedJamo);
   if (matchTile) {
     matchTile.used = true;
     craft.placed.push({ tileId: matchTile.id, jamo: matchTile.jamo, hinted: true });
@@ -798,9 +935,7 @@ async function checkCraftAnswer() {
   if (assembled === craft.current.ko) {
     craft.solved = true;
     craft.streak++;
-    if (craft.streak > (progress.bestCraftStreak || 0)) {
-      progress.bestCraftStreak = craft.streak;
-    }
+    if (craft.streak > (progress.bestCraftStreak || 0)) progress.bestCraftStreak = craft.streak;
 
     sound.playCorrect(craft.streak);
     setTimeout(() => sound.speakKorean(craft.current.ko), 160);
@@ -826,7 +961,239 @@ async function checkCraftAnswer() {
 }
 
 // ============================================================================
-// MODE 3: DAILY K-WORD (5-Jamo Hangul Wordle)
+// MODE 3 (NEW v2.0): SEOUL CAFÉ & DINER KIOSK CHALLENGE
+// ============================================================================
+const kiosk = {
+  index: 0,
+  running: false,
+  current: null,
+  selections: {},
+  solved: false,
+  timerId: null,
+  timeLeft: 25,
+};
+
+function startKioskMission(idx = 0) {
+  if (kiosk.timerId) clearInterval(kiosk.timerId);
+  kiosk.index = idx % KIOSK_MISSIONS.length;
+  kiosk.current = KIOSK_MISSIONS[kiosk.index];
+  kiosk.selections = {};
+  kiosk.solved = false;
+  kiosk.running = true;
+  kiosk.timeLeft = 25;
+
+  $('kiosk-intro').classList.add('hidden');
+  $('kiosk-play').classList.remove('hidden');
+  $('kiosk-venue').textContent = kiosk.current.venue;
+  $('kiosk-mission-num').textContent = `${kiosk.index + 1}/${KIOSK_MISSIONS.length}`;
+  $('kiosk-mission-text').textContent = kiosk.current.mission[currentLang] || kiosk.current.mission.en;
+  $('kiosk-timer').textContent = String(kiosk.timeLeft);
+  $('kiosk-feedback').textContent = '';
+  $('btn-kiosk-submit').classList.remove('hidden');
+  $('btn-kiosk-next').classList.add('hidden');
+  $('kiosk-smart-cta').classList.add('hidden');
+  $('kiosk-receipt').classList.remove('done');
+
+  renderKioskSteps();
+
+  kiosk.timerId = setInterval(() => {
+    if (kiosk.solved) return;
+    kiosk.timeLeft = Math.max(0, kiosk.timeLeft - 1);
+    $('kiosk-timer').textContent = String(kiosk.timeLeft);
+    if (kiosk.timeLeft === 0) {
+      clearInterval(kiosk.timerId);
+      sound.playWrong();
+      $('kiosk-feedback').textContent = `⏱ Time’s up! Hint: ${kiosk.current.hint[currentLang] || kiosk.current.hint.en}`;
+    }
+  }, 1000);
+}
+
+function renderKioskSteps() {
+  const showRom = $('toggle-kiosk-rom').checked;
+  const container = $('kiosk-steps-container');
+  container.innerHTML = kiosk.current.steps
+    .map(
+      (step) => `
+      <div style="margin-bottom: 12px;">
+        <div class="kiosk-step-title">${step.label}</div>
+        <div class="kiosk-options-grid">
+          ${step.options
+            .map((opt) => {
+              const isSelected = kiosk.selections[step.key] === opt.ko;
+              return `
+                <button type="button" class="kiosk-opt-btn ${isSelected ? 'selected' : ''}" data-kiosk-key="${step.key}" data-kiosk-val="${opt.ko}">
+                  <span class="kiosk-opt-ko">${opt.ko}</span>
+                  <span class="kiosk-opt-sub">${showRom ? `${opt.rom} · ` : ''}${opt.price}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `
+    )
+    .join('');
+
+  container.querySelectorAll('.kiosk-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (kiosk.solved) return;
+      const key = btn.dataset.kioskKey;
+      const val = btn.dataset.kioskVal;
+      kiosk.selections[key] = val;
+      sound.playTap();
+      sound.speakKorean(val);
+      renderKioskSteps();
+    });
+  });
+
+  const picked = kiosk.current.steps.map((s) => kiosk.selections[s.key]).filter(Boolean);
+  $('kiosk-tray-summary').textContent = picked.length > 0 ? picked.join(' · ') : 'Tap Korean options above';
+}
+
+async function submitKioskOrder() {
+  if (kiosk.solved) return;
+  const allMatch = kiosk.current.steps.every((s) => kiosk.selections[s.key] === s.target);
+  if (allMatch) {
+    kiosk.solved = true;
+    if (kiosk.timerId) clearInterval(kiosk.timerId);
+    sound.playWin();
+    sound.speakKorean('주문이 완료되었습니다. 맛있게 드세요!');
+
+    const receipt = $('kiosk-receipt');
+    receipt.classList.add('done');
+    const ordered = kiosk.current.steps.map((s) => s.target).join(' · ');
+    receipt.innerHTML = `<strong>✅ 주문번호 ${kiosk.current.orderNo} — 맛있게 드세요!</strong><div style="margin-top:4px;">${ordered} (+30 XP)</div>`;
+    $('kiosk-feedback').textContent = `🎉 Perfect Seoul order! (${kiosk.current.hint[currentLang] || kiosk.current.hint.en})`;
+    $('btn-kiosk-submit').classList.add('hidden');
+    $('btn-kiosk-next').classList.remove('hidden');
+    $('kiosk-smart-cta').classList.remove('hidden');
+
+    const mainStep = kiosk.current.steps[0];
+    const mainOpt = mainStep.options.find((o) => o.ko === mainStep.target);
+    if (mainOpt) {
+      await collectWord({ ko: mainOpt.ko, rom: mainOpt.rom, en: kiosk.current.mission.en.slice(0, 40) });
+    }
+    await commitProgress(30);
+  } else {
+    sound.playWrong();
+    $('kiosk-feedback').textContent = 'Not quite what the customer asked for! Tap 💡 Hint if you need help reading a button.';
+  }
+}
+
+// ============================================================================
+// MODE 4 (NEW v2.0): SOUND BATTLE (MINIMAL-PAIR LISTENING QUIZ)
+// ============================================================================
+const soundBattle = {
+  rounds: [],
+  idx: 0,
+  score: 0,
+  locked: false,
+  current: null,
+};
+
+function startSoundBattle() {
+  soundBattle.rounds = shuffle(SOUND_ROUNDS).slice(0, 10);
+  soundBattle.idx = 0;
+  soundBattle.score = 0;
+  soundBattle.locked = false;
+
+  $('sound-start').classList.add('hidden');
+  $('sound-summary').classList.add('hidden');
+  $('sound-play').classList.remove('hidden');
+
+  loadSoundRound();
+}
+
+function loadSoundRound() {
+  soundBattle.current = soundBattle.rounds[soundBattle.idx];
+  soundBattle.locked = false;
+  $('sound-round-num').textContent = String(soundBattle.idx + 1);
+  $('sound-score').textContent = String(soundBattle.score);
+  $('sound-feedback').textContent = '';
+
+  const opts = shuffle(soundBattle.current.options);
+  soundBattle.currentOptions = opts;
+
+  const row = $('sound-choices');
+  row.innerHTML = opts
+    .map(
+      (opt, i) => `
+      <button type="button" class="sound-choice-card" data-sidx="${i}">
+        <span class="choice-key" style="margin-bottom:4px;">${i + 1}</span>
+        <span class="sound-choice-ko">${opt.ko}</span>
+        <span class="sound-choice-sub hidden" data-reveal-sub>${opt.rom} · ${opt.en}</span>
+      </button>
+    `
+    )
+    .join('');
+
+  row.querySelectorAll('.sound-choice-card').forEach((btn) => {
+    btn.addEventListener('click', () => handleSoundChoice(Number(btn.dataset.sidx)));
+  });
+
+  setTimeout(() => sound.speakKorean(soundBattle.current.target.ko, false), 150);
+}
+
+function handleSoundChoice(idx) {
+  if (soundBattle.locked) return;
+  soundBattle.locked = true;
+
+  const picked = soundBattle.currentOptions[idx];
+  const target = soundBattle.current.target;
+  const cards = $('sound-choices').querySelectorAll('.sound-choice-card');
+  cards.forEach((c) => {
+    c.disabled = true;
+    c.querySelector('[data-reveal-sub]')?.classList.remove('hidden');
+  });
+
+  const isRight = picked.ko === target.ko;
+  if (isRight) {
+    soundBattle.score++;
+    cards[idx].classList.add('correct');
+    sound.playCorrect(soundBattle.score);
+    collectWord(target);
+    $('sound-feedback').textContent = `✓ Correct! ${target.ko} (${target.rom}) = ${target.en} — ${soundBattle.current.tip}`;
+  } else {
+    cards[idx].classList.add('wrong');
+    const rightIdx = soundBattle.currentOptions.findIndex((o) => o.ko === target.ko);
+    if (rightIdx >= 0) cards[rightIdx].classList.add('correct');
+    sound.playWrong();
+    $('sound-feedback').textContent = `✗ That was ${target.ko} (${target.rom} = ${target.en}). Tip: ${soundBattle.current.tip}`;
+  }
+
+  $('sound-score').textContent = String(soundBattle.score);
+
+  setTimeout(() => {
+    soundBattle.idx++;
+    if (soundBattle.idx >= soundBattle.rounds.length) {
+      finishSoundBattle();
+    } else {
+      loadSoundRound();
+    }
+  }, isRight ? 1200 : 1900);
+}
+
+async function finishSoundBattle() {
+  sound.playWin();
+  const acc = Math.round((soundBattle.score / 10) * 100);
+  const xpGain = Math.max(15, soundBattle.score * 4);
+
+  checkChallengeVictory('sound', soundBattle.score);
+
+  $('sound-play').classList.add('hidden');
+  $('sound-summary').classList.remove('hidden');
+  $('sound-summary-headline').textContent =
+    soundBattle.score >= 8 ? '🎧 Golden Korean Ears!' : soundBattle.score >= 5 ? '👏 Solid Listening Run!' : '💪 Keep Training Your Ear!';
+  $('sound-summary-subline').textContent = `You nailed ${soundBattle.score}/10 minimal-pair contrasts and earned +${xpGain} XP.`;
+  $('sound-summary-score').textContent = `${soundBattle.score}/10`;
+  $('sound-summary-acc').textContent = `${acc}%`;
+  $('sound-summary-xp').textContent = `+${xpGain}`;
+
+  await commitProgress(xpGain);
+}
+
+// ============================================================================
+// MODE 5: DAILY K-WORD (5-Jamo Hangul Wordle)
 // ============================================================================
 const EPOCH_UTC = Date.UTC(2026, 11, 22);
 const MAX_DAILY_ROWS = 6;
@@ -838,13 +1205,7 @@ const KEYBOARD_BASE = [
   ['SHIFT', 'ㅋ', 'ㅌ', 'ㅊ', 'ㅍ', 'ㅠ', 'ㅜ', 'ㅡ', 'BACK'],
 ];
 
-const SHIFT_MAP = {
-  'ㅂ': 'ㅃ',
-  'ㅈ': 'ㅉ',
-  'ㄷ': 'ㄸ',
-  'ㄱ': 'ㄲ',
-  'ㅅ': 'ㅆ',
-};
+const SHIFT_MAP = { 'ㅂ': 'ㅃ', 'ㅈ': 'ㅉ', 'ㄷ': 'ㄸ', 'ㄱ': 'ㄲ', 'ㅅ': 'ㅆ' };
 
 const daily = {
   isBonus: false,
@@ -863,11 +1224,7 @@ function getDailyPuzzleInfo() {
   const todayUTC = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const dayOffset = Math.max(0, Math.floor((todayUTC - EPOCH_UTC) / 86400000));
   const idx = dayOffset % DAILY_WORDS.length;
-  return {
-    puzzleNum: dayOffset + 1,
-    dateKey: getTodayUTC(),
-    word: DAILY_WORDS[idx],
-  };
+  return { puzzleNum: dayOffset + 1, dateKey: getTodayUTC(), word: DAILY_WORDS[idx] };
 }
 
 function initDailyPuzzle(bonus = false, cloudRecord = null) {
@@ -914,7 +1271,6 @@ function initDailyPuzzle(bonus = false, cloudRecord = null) {
 function evaluateGuess(guessArr, targetArr) {
   const result = Array(DAILY_LEN).fill('absent');
   const remaining = [...targetArr];
-
   for (let i = 0; i < DAILY_LEN; i++) {
     if (guessArr[i] === targetArr[i]) {
       result[i] = 'correct';
@@ -939,9 +1295,7 @@ function getKeyboardStates() {
     const evals = evaluateGuess(g, daily.targetJamo);
     g.forEach((ch, idx) => {
       const nextState = evals[idx];
-      if (!map[ch] || priority[nextState] > priority[map[ch]]) {
-        map[ch] = nextState;
-      }
+      if (!map[ch] || priority[nextState] > priority[map[ch]]) map[ch] = nextState;
     });
   }
   return map;
@@ -987,9 +1341,7 @@ function renderDailyAll() {
             if (rawKey === 'SHIFT') {
               return `<button type="button" class="kb-key wide ${daily.shiftActive ? 'enter-key' : ''}" data-kb="SHIFT">${daily.shiftActive ? '⇧ ㄲㄸㅃ' : '⇧ Tense'}</button>`;
             }
-            if (rawKey === 'BACK') {
-              return `<button type="button" class="kb-key wide" data-kb="BACK">⌫</button>`;
-            }
+            if (rawKey === 'BACK') return `<button type="button" class="kb-key wide" data-kb="BACK">⌫</button>`;
             const displayKey = daily.shiftActive && SHIFT_MAP[rawKey] ? SHIFT_MAP[rawKey] : rawKey;
             const st = keyStates[displayKey] || '';
             return `
@@ -1016,8 +1368,10 @@ function renderDailyAll() {
   });
 
   const banner = $('daily-result-banner');
+  const smartCta = $('daily-smart-cta');
   if (daily.status !== 'playing') {
     banner.classList.remove('hidden');
+    smartCta.classList.remove('hidden');
     $('daily-result-kr').textContent = daily.targetWord.ko;
     $('daily-result-en').textContent =
       daily.status === 'won'
@@ -1026,6 +1380,7 @@ function renderDailyAll() {
     $('daily-result-rom').textContent = `${daily.targetWord.rom} · ${daily.targetJamo.join(' ')}`;
   } else {
     banner.classList.add('hidden');
+    smartCta.classList.add('hidden');
   }
 }
 
@@ -1094,11 +1449,8 @@ async function handleDailyKey(key) {
       }
     }
 
-    if (xpGain > 0) {
-      await commitProgress(xpGain);
-    } else {
-      renderHeaderStats();
-    }
+    if (xpGain > 0) await commitProgress(xpGain);
+    else renderHeaderStats();
 
     renderDailyAll();
     updateSavePrompts();
@@ -1127,11 +1479,11 @@ function buildDailyShareText() {
     : `Hangul Arcade — Daily K-Word #${daily.puzzleNum}`;
   const score = daily.status === 'won' ? `${daily.guesses.length}/${MAX_DAILY_ROWS}` : `X/${MAX_DAILY_ROWS}`;
 
-  return `${header} (${score}) 🔥${progress.streak}\n${emojiRows}\nPlay free: ${getShareSiteUrl()}`;
+  return `${header} (${score}) ${progress.countryFlag} 🔥${progress.streak}\n${emojiRows}\nPlay free: ${getShareSiteUrl()}`;
 }
 
 // ============================================================================
-// MODE 4: GLOBAL LEADERBOARD
+// MODE 6: GLOBAL LEADERBOARD (with Country Flags!)
 // ============================================================================
 function renderLeaderboard() {
   const container = $('leaderboard-list');
@@ -1140,7 +1492,7 @@ function renderLeaderboard() {
       <div class="leader-empty">
         <div style="font-size: 32px; margin-bottom: 8px;">🏆</div>
         <strong>Be the first on the Global Leaderboard!</strong>
-        <p style="font-size: 13px; margin: 6px 0 0;">Play any mode and sign in with Google to set the #1 Hangul Arcade record.</p>
+        <p style="font-size: 13px; margin: 6px 0 0;">Play any mode and sign in with Google to represent your flag at #1.</p>
       </div>
     `;
     return;
@@ -1158,13 +1510,14 @@ function renderLeaderboard() {
     .map((entry, idx) => {
       const isMe = currentUser && entry.ownerId === currentUser.uid;
       const pos = medals[idx] || `#${idx + 1}`;
+      const flag = escapeHtml(entry.countryFlag || '🌍');
       const safeName = escapeHtml(entry.displayName || 'Hangul Player');
       const safeRank = escapeHtml(`${entry.rankBadge || '🌱'} ${entry.rankTitle || 'Hangul Rookie'}`);
       return `
         <div class="leader-row ${isMe ? 'is-me' : ''}">
           <div class="leader-pos">${pos}</div>
           <div>
-            <div class="leader-name">${safeName}${isMe ? ' (You)' : ''}</div>
+            <div class="leader-name">${flag} ${safeName}${isMe ? ' (You)' : ''}</div>
             <div class="leader-sub">${safeRank} · 🔥 ${entry.streak || 0}d streak</div>
           </div>
           <div class="leader-metric leader-secondary-col">
@@ -1181,18 +1534,19 @@ function renderLeaderboard() {
     .join('');
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
 // ============================================================================
-// Event Bindings & Physical Keyboard Shortcuts
+// Event Bindings & Keyboard Shortcuts
 // ============================================================================
 function bindEvents() {
+  // Language switcher
+  document.querySelectorAll('.lang-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playTap();
+      applyLanguage(btn.dataset.lang);
+    });
+  });
+
+  // Mode tabs
   document.querySelectorAll('.mode-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       sound.playTap();
@@ -1200,16 +1554,29 @@ function bindEvents() {
     });
   });
 
+  // Header & Footer Modals
   $('btn-open-guide').addEventListener('click', () => openModal('modal-guide'));
   $('footer-guide-link').addEventListener('click', (e) => {
     e.preventDefault();
     openModal('modal-guide');
+  });
+  $('footer-about-link').addEventListener('click', (e) => {
+    e.preventDefault();
+    openModal('modal-about');
+  });
+  $('footer-privacy-link').addEventListener('click', (e) => {
+    e.preventDefault();
+    openModal('modal-privacy');
   });
   $('btn-open-words').addEventListener('click', () => openModal('modal-words'));
   $('btn-toggle-sound').addEventListener('click', () => {
     sound.setMuted(!sound.muted);
     renderHeaderStats();
     showToast(sound.muted ? 'Sound muted' : 'Sound enabled 🔊');
+  });
+  $('btn-dismiss-challenge').addEventListener('click', () => {
+    activeChallenge = null;
+    $('challenge-banner').classList.add('hidden');
   });
 
   // Google Sign-In & Sign-Out
@@ -1222,7 +1589,7 @@ function bindEvents() {
     btn.addEventListener('click', triggerGoogleSignInAndSave);
   });
 
-  // Modals
+  // Modal close
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', closeAllModals);
   });
@@ -1247,6 +1614,7 @@ function bindEvents() {
   $('btn-speed-speak').addEventListener('click', () => {
     if (speed.currentWord) sound.speakKorean(speed.currentWord.ko);
   });
+
   const syncRomanizationToggles = (show) => {
     $('toggle-speed-rom').checked = show;
     $('toggle-speed-rom-start').checked = show;
@@ -1257,22 +1625,19 @@ function bindEvents() {
       previewSpan.textContent = show ? p.rom : 'Pure Hangul mode (romanization hidden)';
     }
     const hintEl = $('speed-rom-start-hint');
-    if (hintEl) {
-      hintEl.textContent = show
-        ? 'Turn OFF for pure Hangul reading practice'
-        : 'Pure Hangul Mode ON — read without romanization!';
-    }
+    if (hintEl) hintEl.textContent = show ? t('romHintOn') : t('romHintOff');
   };
-  $('toggle-speed-rom').addEventListener('change', () => {
-    syncRomanizationToggles($('toggle-speed-rom').checked);
-  });
-  $('toggle-speed-rom-start').addEventListener('change', () => {
-    syncRomanizationToggles($('toggle-speed-rom-start').checked);
-  });
+  $('toggle-speed-rom').addEventListener('change', () => syncRomanizationToggles($('toggle-speed-rom').checked));
+  $('toggle-speed-rom-start').addEventListener('change', () => syncRomanizationToggles($('toggle-speed-rom-start').checked));
+
   $('btn-speed-share').addEventListener('click', () => {
     const acc = speed.totalCount > 0 ? Math.round((speed.correctCount / speed.totalCount) * 100) : 0;
     const text = `⚡ Hangul Arcade — Speed Read\nScore: ${speed.score} | Accuracy: ${acc}% | Max Combo: ${speed.maxCombo}x\nCan you read Korean faster than me?\n${getShareSiteUrl()}`;
     copyOrShare(text);
+  });
+  $('btn-speed-challenge').addEventListener('click', () => {
+    const url = buildChallengeLink('speed', speed.score, speed.track);
+    copyOrShare(`⚔️ I scored ${speed.score} in Hangul Arcade Speed Read! Can you beat me?\n${url}`);
   });
 
   // Syllable Craft
@@ -1295,6 +1660,42 @@ function bindEvents() {
   $('btn-craft-check').addEventListener('click', checkCraftAnswer);
   $('btn-craft-next').addEventListener('click', loadCraftPuzzle);
 
+  // Seoul Kiosk
+  $('btn-kiosk-start').addEventListener('click', () => startKioskMission(0));
+  $('btn-kiosk-clear').addEventListener('click', () => {
+    if (kiosk.solved) return;
+    kiosk.selections = {};
+    sound.playTap();
+    renderKioskSteps();
+  });
+  $('btn-kiosk-hint').addEventListener('click', () => {
+    if (!kiosk.current) return;
+    $('kiosk-feedback').textContent = `💡 ${kiosk.current.hint[currentLang] || kiosk.current.hint.en}`;
+  });
+  $('btn-kiosk-submit').addEventListener('click', submitKioskOrder);
+  $('btn-kiosk-next').addEventListener('click', () => startKioskMission(kiosk.index + 1));
+  $('toggle-kiosk-rom').addEventListener('change', () => {
+    if (kiosk.current) renderKioskSteps();
+  });
+
+  // Sound Battle
+  $('btn-sound-start').addEventListener('click', startSoundBattle);
+  $('btn-sound-again').addEventListener('click', startSoundBattle);
+  $('btn-sound-quit').addEventListener('click', startSoundBattle);
+  $('btn-sound-replay').addEventListener('click', () => {
+    if (soundBattle.current) sound.speakKorean(soundBattle.current.target.ko, false);
+  });
+  $('btn-sound-slow').addEventListener('click', () => {
+    if (soundBattle.current) sound.speakKorean(soundBattle.current.target.ko, true);
+  });
+  $('btn-sound-share').addEventListener('click', () => {
+    copyOrShare(`🎧 Hangul Arcade — Sound Battle\nI scored ${soundBattle.score}/10 telling Korean sounds apart (불 vs 풀 vs 뿔)!\nTry it free: ${getShareSiteUrl()}`);
+  });
+  $('btn-sound-challenge').addEventListener('click', () => {
+    const url = buildChallengeLink('sound', soundBattle.score);
+    copyOrShare(`⚔️ I scored ${soundBattle.score}/10 in Hangul Arcade Sound Battle (불/풀/뿔)! Can your ears beat me?\n${url}`);
+  });
+
   // Daily K-Word
   $('toggle-daily-clue').addEventListener('change', renderDailyAll);
   $('btn-daily-speak').addEventListener('click', () => {
@@ -1316,17 +1717,19 @@ function bindEvents() {
   // Global keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-
     if (e.key === 'Escape') {
       closeAllModals();
       return;
     }
     if (document.querySelector('.modal-backdrop.open')) return;
 
-    if (activeMode === 'speed' && speed.running) {
-      if (['1', '2', '3', '4'].includes(e.key)) {
-        handleSpeedAnswer(Number(e.key) - 1);
-      }
+    if (activeMode === 'speed' && speed.running && ['1', '2', '3', '4'].includes(e.key)) {
+      handleSpeedAnswer(Number(e.key) - 1);
+      return;
+    }
+
+    if (activeMode === 'sound' && !$('sound-play').classList.contains('hidden') && ['1', '2', '3'].includes(e.key)) {
+      handleSoundChoice(Number(e.key) - 1);
       return;
     }
 
@@ -1340,7 +1743,7 @@ function bindEvents() {
         else checkCraftAnswer();
       } else if (QWERTY_TO_JAMO[e.key]) {
         const jamo = QWERTY_TO_JAMO[e.key];
-        const match = craft.bankTiles.find((t) => !t.used && t.jamo === jamo);
+        const match = craft.bankTiles.find((x) => !x.used && x.jamo === jamo);
         if (match) placeCraftTile(match.id);
       }
       return;
@@ -1361,10 +1764,9 @@ function bindEvents() {
 }
 
 // ============================================================================
-// Auth & Live Data Subscriptions
+// Cloud Sync & Route Handling (/privacy, /about)
 // ============================================================================
 function initCloudSync() {
-  // Public Global Leaderboard subscription (isPublic == true)
   subscribeToLeaderboard(
     (entries) => {
       leaderboardEntries = entries;
@@ -1380,7 +1782,6 @@ function initCloudSync() {
     }
   );
 
-  // Authenticated user-scoped subscriptions
   watchAuth((user) => {
     currentUser = user;
     if (unsubUserData) {
@@ -1389,7 +1790,6 @@ function initCloudSync() {
     }
 
     if (!user) {
-      // Reset view state on sign-out so previous user data isn't shown
       progress.xp = 0;
       progress.streak = 0;
       progress.lastPlayedDate = null;
@@ -1418,6 +1818,7 @@ function initCloudSync() {
             progress.bestSpeedScore = cloudProfile.bestSpeedScore || 0;
             progress.bestCraftStreak = cloudProfile.bestCraftStreak || 0;
             progress.dailyWins = cloudProfile.dailyWins || 0;
+            progress.countryFlag = cloudProfile.countryFlag || '🌍';
           }
         } else if (cloudProfile) {
           progress.xp = cloudProfile.xp || 0;
@@ -1426,7 +1827,9 @@ function initCloudSync() {
           progress.bestSpeedScore = cloudProfile.bestSpeedScore || 0;
           progress.bestCraftStreak = cloudProfile.bestCraftStreak || 0;
           progress.dailyWins = cloudProfile.dailyWins || 0;
+          progress.countryFlag = cloudProfile.countryFlag || '🌍';
         }
+        renderFlagPicker();
         renderHeaderStats();
         renderLeaderboard();
         updateSavePrompts();
@@ -1447,18 +1850,21 @@ function initCloudSync() {
   });
 }
 
-// ============================================================================
-// Boot
-// ============================================================================
 function init() {
   renderHeaderStats();
   renderResources();
+  renderSmartCtas();
+  renderFlagPicker();
   renderGuideModal();
   updateTrackPreview();
   loadCraftPuzzle();
   initDailyPuzzle(false);
   bindEvents();
+  parseIncomingChallenge();
   initCloudSync();
+
+  if (window.location.pathname === '/privacy') openModal('modal-privacy');
+  if (window.location.pathname === '/about') openModal('modal-about');
 }
 
 init();

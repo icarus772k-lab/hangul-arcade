@@ -41,6 +41,11 @@
           "type": "integer",
           "description": "Total Daily K-Word puzzles solved."
         },
+        "countryFlag": {
+          "type": "string",
+          "description": "Optional country flag emoji representing the player's region.",
+          "maxLength": 8
+        },
         "updatedAt": {
           "type": "string",
           "description": "Server timestamp of last update."
@@ -159,6 +164,11 @@
         "rankBadge": {
           "type": "string",
           "description": "Emoji badge for the player rank.",
+          "maxLength": 8
+        },
+        "countryFlag": {
+          "type": "string",
+          "description": "Optional country flag emoji shown on the leaderboard.",
           "maxLength": 8
         },
         "xp": {

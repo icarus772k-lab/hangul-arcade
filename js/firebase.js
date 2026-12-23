@@ -280,6 +280,7 @@ export async function syncProfileAndLeaderboard(user, progress) {
   const bestCraftStreak = Math.max(0, Math.min(10000, Math.floor(progress.bestCraftStreak || 0)));
   const dailyWins = Math.max(0, Math.min(10000, Math.floor(progress.dailyWins || 0)));
   const lastPlayedDate = progress.lastPlayedDate || getTodayUTC();
+  const countryFlag = String(progress.countryFlag || '🌍').trim().slice(0, 8) || '🌍';
   const { current } = getRank(xp);
 
   const profilePath = `playerProfiles/${uid}`;
@@ -295,6 +296,7 @@ export async function syncProfileAndLeaderboard(user, progress) {
       bestSpeedScore,
       bestCraftStreak,
       dailyWins,
+      countryFlag,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -307,6 +309,7 @@ export async function syncProfileAndLeaderboard(user, progress) {
       displayName,
       rankTitle: current.title,
       rankBadge: current.badge,
+      countryFlag,
       xp,
       bestSpeedScore,
       streak,
