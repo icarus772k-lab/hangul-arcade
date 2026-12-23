@@ -19,7 +19,7 @@ export const SITE_CONFIG = {
     cheatSheetProduct: {
       label: 'Printable Hangul Cheat Sheet PDF (v2.0)',
       sublabel: '3-page PDF: 36 letters, 60 Seoul words, Kiosk & Sound Battle guide',
-      url: 'https://buymeacoffee.com/icarus772k',
+      url: 'https://buymeacoffee.com/icarus772k/e/614842',
       badge: 'GUIDE',
     },
     supportUrl: 'https://buymeacoffee.com/icarus772k',
