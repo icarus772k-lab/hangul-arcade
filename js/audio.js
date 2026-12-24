@@ -1,6 +1,7 @@
 /**
  * Hangul Arcade — Korean Speech (TTS) & Tactile Arcade Sound Engine
  * Uses Web Speech API (ko-KR) + procedural Web Audio API (zero external audio files).
+ * Hardened for Android Chrome, Samsung Internet, iOS Safari, and desktop browsers.
  */
 
 class SoundEngine {
@@ -9,20 +10,44 @@ class SoundEngine {
     this.slowMode = false;
     this.ctx = null;
     this.koreanVoice = null;
+    this._activeUtter = null;
+    this._speakTimer = null;
     this._initVoices();
+  }
+
+  _pickKoreanVoice() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (!voices.length) return null;
+
+    const isKo = (v) => {
+      const lang = String(v.lang || '').replace('_', '-').toLowerCase();
+      return lang === 'ko-kr' || lang.startsWith('ko-') || lang === 'ko';
+    };
+    const koVoices = voices.filter(isKo);
+    if (!koVoices.length) return null;
+
+    // Prefer on-device local Korean voices first (far more reliable on Android Chrome & iframes)
+    const localNatural = koVoices.find((v) => v.localService && /yuna|sora|natural|samsung|google/i.test(v.name));
+    if (localNatural) return localNatural;
+    const anyLocal = koVoices.find((v) => v.localService);
+    if (anyLocal) return anyLocal;
+    const named = koVoices.find((v) => /google|yuna|sora|natural|samsung/i.test(v.name));
+    return named || koVoices[0];
   }
 
   _initVoices() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const pickVoice = () => {
-      const voices = window.speechSynthesis.getVoices();
-      this.koreanVoice =
-        voices.find((v) => v.lang === 'ko-KR' && /google|yuna|sora|natural/i.test(v.name)) ||
-        voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ko')) ||
-        null;
+    const refresh = () => {
+      const found = this._pickKoreanVoice();
+      if (found) this.koreanVoice = found;
     };
-    pickVoice();
-    window.speechSynthesis.onvoiceschanged = pickVoice;
+    refresh();
+    try {
+      window.speechSynthesis.addEventListener?.('voiceschanged', refresh);
+    } catch {
+      window.speechSynthesis.onvoiceschanged = refresh;
+    }
   }
 
   _ensureAudioCtx() {
@@ -38,8 +63,18 @@ class SoundEngine {
 
   setMuted(val) {
     this.muted = Boolean(val);
-    if (this.muted && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (this.muted) {
+      if (this._speakTimer) {
+        clearTimeout(this._speakTimer);
+        this._speakTimer = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 
@@ -49,17 +84,57 @@ class SoundEngine {
 
   /**
    * Speak Korean text with native ko-KR pronunciation.
+   * Handles Android Chrome's async cancel() race, paused queue, GC bug, and lazy voice loading.
    */
   speakKorean(text, forceSlow = false) {
-    if (this.muted || !text || !('speechSynthesis' in window)) return;
+    if (this.muted || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
     try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'ko-KR';
+      if (this._speakTimer) {
+        clearTimeout(this._speakTimer);
+        this._speakTimer = null;
+      }
+
+      // Lazily refresh Korean voice list (Android Chrome often populates voices only after user gesture)
+      if (!this.koreanVoice) {
+        this.koreanVoice = this._pickKoreanVoice();
+      }
+
+      const utter = new SpeechSynthesisUtterance(String(text));
+      utter.lang = this.koreanVoice?.lang || 'ko-KR';
       if (this.koreanVoice) utter.voice = this.koreanVoice;
       utter.rate = forceSlow || this.slowMode ? 0.68 : 0.94;
       utter.pitch = 1.0;
-      window.speechSynthesis.speak(utter);
+      utter.volume = 1.0;
+
+      // Retain strong reference until playback completes to prevent Chromium GC mid-utterance
+      this._activeUtter = utter;
+      const clearRef = () => {
+        if (this._activeUtter === utter) this._activeUtter = null;
+      };
+      utter.onend = clearRef;
+      utter.onerror = clearRef;
+
+      const doSpeak = () => {
+        try {
+          if (synth.paused) synth.resume();
+          synth.speak(utter);
+        } catch {
+          clearRef();
+        }
+      };
+
+      // Android Chrome bug: calling cancel() + speak() synchronously drops the new utterance.
+      // Only cancel when already speaking/pending, and defer speak slightly so cancel finishes first.
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+        this._speakTimer = setTimeout(() => {
+          this._speakTimer = null;
+          doSpeak();
+        }, 45);
+      } else {
+        doSpeak();
+      }
     } catch {
       // Ignore speech synthesis errors on restricted browsers
     }

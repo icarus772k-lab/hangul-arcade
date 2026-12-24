@@ -1131,7 +1131,7 @@ function loadSoundRound() {
     btn.addEventListener('click', () => handleSoundChoice(Number(btn.dataset.sidx)));
   });
 
-  setTimeout(() => sound.speakKorean(soundBattle.current.target.ko, false), 150);
+  sound.speakKorean(soundBattle.current.target.ko, false);
 }
 
 function handleSoundChoice(idx) {
