@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyCpes588hs9a3KgyzUOBLEwN-qbZwmrVAc",
+  "appId": "1:640011192792:web:ebe6629bd13c52f7b58aad",
+  "authDomain": "pivotal-thinker-cskhn.firebaseapp.com",
+  "messagingSenderId": "640011192792",
+  "projectId": "pivotal-thinker-cskhn",
+  "projectNumber": "640011192792",
+  "storageBucket": "pivotal-thinker-cskhn.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "hangul-arcade-db"
+}

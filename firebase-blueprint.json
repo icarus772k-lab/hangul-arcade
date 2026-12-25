@@ -1,0 +1,231 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Player Profile",
+      "description": "Private player progress, XP, daily play streak, and best scores.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this profile.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display nickname shown in the app.",
+          "maxLength": 40
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Total accumulated experience points."
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Consecutive daily play streak."
+        },
+        "lastPlayedDate": {
+          "type": "string",
+          "description": "Last played UTC date in YYYY-MM-DD format.",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "bestSpeedScore": {
+          "type": "integer",
+          "description": "Best Speed Read 60-second score."
+        },
+        "bestCraftStreak": {
+          "type": "integer",
+          "description": "Best consecutive Syllable Craft streak."
+        },
+        "dailyWins": {
+          "type": "integer",
+          "description": "Total Daily K-Word puzzles solved."
+        },
+        "countryFlag": {
+          "type": "string",
+          "description": "Optional country flag emoji representing the player's region.",
+          "maxLength": 8
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "xp",
+        "streak",
+        "lastPlayedDate",
+        "bestSpeedScore",
+        "bestCraftStreak",
+        "dailyWins",
+        "updatedAt"
+      ]
+    },
+    "WordbookEntry": {
+      "title": "Wordbook Entry",
+      "description": "A Korean vocabulary word mastered by the player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this entry.",
+          "maxLength": 128
+        },
+        "ko": {
+          "type": "string",
+          "description": "Korean Hangul word.",
+          "maxLength": 20
+        },
+        "rom": {
+          "type": "string",
+          "description": "Romanized pronunciation guide.",
+          "maxLength": 50
+        },
+        "en": {
+          "type": "string",
+          "description": "English translation.",
+          "maxLength": 60
+        },
+        "hits": {
+          "type": "integer",
+          "description": "Number of times mastered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "ko", "rom", "en", "hits", "updatedAt"]
+    },
+    "DailyPlay": {
+      "title": "Daily K-Word Play",
+      "description": "Player progress for a specific UTC date Daily K-Word puzzle.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID.",
+          "maxLength": 128
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "UTC puzzle date in YYYY-MM-DD format.",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "wordKo": {
+          "type": "string",
+          "description": "Target Korean word for this date.",
+          "maxLength": 10
+        },
+        "guessesJson": {
+          "type": "string",
+          "description": "JSON-encoded array of 5-jamo guesses.",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "description": "Puzzle status: playing, won, or lost.",
+          "enum": ["playing", "won", "lost"]
+        },
+        "attempts": {
+          "type": "integer",
+          "description": "Number of guesses submitted (0 to 6)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "dateKey", "wordKo", "guessesJson", "status", "attempts", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "Global Leaderboard Entry",
+      "description": "Publicly visible ranking entry for a signed-in player (no email or PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this ranking entry.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display nickname.",
+          "maxLength": 40
+        },
+        "rankTitle": {
+          "type": "string",
+          "description": "Current Hangul Arcade rank title.",
+          "maxLength": 30
+        },
+        "rankBadge": {
+          "type": "string",
+          "description": "Emoji badge for the player rank.",
+          "maxLength": 8
+        },
+        "countryFlag": {
+          "type": "string",
+          "description": "Optional country flag emoji shown on the leaderboard.",
+          "maxLength": 8
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Total XP for global ranking."
+        },
+        "bestSpeedScore": {
+          "type": "integer",
+          "description": "Best Speed Read 60-second score."
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current daily streak."
+        },
+        "dailyWins": {
+          "type": "integer",
+          "description": "Total Daily K-Word wins."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true for public leaderboard visibility."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "rankTitle",
+        "rankBadge",
+        "xp",
+        "bestSpeedScore",
+        "streak",
+        "dailyWins",
+        "isPublic",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/playerProfiles/{uid}": {
+      "schema": "PlayerProfile",
+      "description": "Owner-only player progress and scores."
+    },
+    "/wordbookEntries/{entryId}": {
+      "schema": "WordbookEntry",
+      "description": "Owner-only mastered Korean vocabulary entries."
+    },
+    "/dailyPlays/{playId}": {
+      "schema": "DailyPlay",
+      "description": "Owner-only Daily K-Word puzzle progress per UTC date."
+    },
+    "/leaderboardEntries/{uid}": {
+      "schema": "LeaderboardEntry",
+      "description": "Publicly readable, owner-writable global Hangul Arcade rankings."
+    }
+  }
+}

@@ -1,0 +1,208 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection playerProfiles (ID: {uid}) -> fields: ownerId (string, required, immutable, <=128), displayName (string, 1..40, single-line no '@'), xp (int, 0..1000000, monotonic), streak (int, 0..10000), lastPlayedDate (string, YYYY-MM-DD), bestSpeedScore (int, 0..10000, monotonic), bestCraftStreak (int, 0..10000, monotonic), dailyWins (int, 0..10000, monotonic), countryFlag (optional string, curated flag emoji allowlist for v1.0/v2.0 compatibility), updatedAt (timestamp, == request.time)
+// - Collection wordbookEntries (ID: {uid}_{ko}) -> fields: ownerId (string, required, immutable, <=128), ko (string, required, immutable, <=20), rom (string, <=50), en (string, required, <=60), hits (int, 1..10000, monotonic), updatedAt (timestamp, == request.time)
+// - Collection dailyPlays (ID: {uid}_{dateKey}) -> fields: ownerId (string, required, immutable, <=128), dateKey (string, required, immutable, YYYY-MM-DD), wordKo (string, required, immutable, <=10), guessesJson (string, 2..600), status (enum: playing|won|lost), attempts (int, 0..6, monotonic), updatedAt (timestamp, == request.time)
+// - Collection leaderboardEntries (ID: {uid}) -> PII-free public rankings: ownerId (string, required, immutable, <=128), displayName (string, 1..40, single-line no '@'), rankTitle & rankBadge (strictly matched to xp threshold), countryFlag (optional string, curated flag emoji allowlist for v1.0/v2.0 compatibility), xp (int, 0..1000000, monotonic), bestSpeedScore (int, 0..10000, monotonic), streak (int, 0..10000), dailyWins (int, 0..10000, monotonic), isPublic (bool, == true), updatedAt (timestamp, == request.time)
+//
+// Access Matrix:
+// - playerProfiles: get/delete: owner only; list: denied; create/update: owner only with schema, immutability, and monotonic high-water checks.
+// - wordbookEntries: get: owner (including safe non-existent check on caller's own {uid}_{ko} ID); list/delete: owner only (ownerId == request.auth.uid); create/update: owner only with doc ID binding, schema, immutability, and monotonic hits check.
+// - dailyPlays: get: owner (including safe non-existent check on caller's own {uid}_{YYYY-MM-DD} ID); list/delete: owner only (ownerId == request.auth.uid); create/update: owner only with doc ID binding, schema, immutability, and monotonic attempts check.
+// - leaderboardEntries: get: owner or public (resource != null && isPublic == true); list: public where isPublic == true; create/update/delete: owner only with schema, rank-XP consistency, immutability, and monotonic high-water checks.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDateKey(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isSafeDisplayName(val) {
+      return val is string
+        && val.size() > 0
+        && val.size() <= 40
+        && val.matches('^[^@\\r\\n]+$');
+    }
+
+    function isValidCountryFlag(val) {
+      return val is string
+        && val in [
+          '🌍', '🇺🇸', '🇰🇷', '🇯🇵', '🇬🇧', '🇨🇦', '🇦🇺', '🇧🇷', '🇲🇽', '🇪🇸',
+          '🇮🇩', '🇵🇭', '🇻🇳', '🇹🇭', '🇸🇬', '🇹🇼', '🇫🇷', '🇩🇪', '🇮🇳'
+        ];
+    }
+
+    function isValidRankForXp(xp, title, badge) {
+      return (xp < 150 && title == 'Hangul Rookie' && badge == '🌱')
+        || (xp >= 150 && xp < 400 && title == 'Jamo Explorer' && badge == '🧭')
+        || (xp >= 400 && xp < 850 && title == 'Café Reader' && badge == '☕')
+        || (xp >= 850 && xp < 1500 && title == 'Seoul Navigator' && badge == '🚇')
+        || (xp >= 1500 && xp < 2600 && title == 'K-Culture Pro' && badge == '🎤')
+        || (xp >= 2600 && title == 'Sejong Master' && badge == '👑');
+    }
+
+    function isValidPlayerProfile(data) {
+      return hasRequiredFields([
+          'ownerId', 'displayName', 'xp', 'streak', 'lastPlayedDate',
+          'bestSpeedScore', 'bestCraftStreak', 'dailyWins', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'displayName', 'xp', 'streak', 'lastPlayedDate',
+          'bestSpeedScore', 'bestCraftStreak', 'dailyWins', 'countryFlag', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && isSafeDisplayName(data.displayName)
+        && data.xp is int && data.xp >= 0 && data.xp <= 1000000
+        && data.streak is int && data.streak >= 0 && data.streak <= 10000
+        && isValidDateKey(data.lastPlayedDate)
+        && data.bestSpeedScore is int && data.bestSpeedScore >= 0 && data.bestSpeedScore <= 10000
+        && data.bestCraftStreak is int && data.bestCraftStreak >= 0 && data.bestCraftStreak <= 10000
+        && data.dailyWins is int && data.dailyWins >= 0 && data.dailyWins <= 10000
+        && (!('countryFlag' in data) || isValidCountryFlag(data.countryFlag))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidWordbookEntry(data) {
+      return hasRequiredFields(['ownerId', 'ko', 'rom', 'en', 'hits', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'ko', 'rom', 'en', 'hits', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.ko is string && data.ko.size() > 0 && data.ko.size() <= 20
+        && data.rom is string && data.rom.size() <= 50
+        && data.en is string && data.en.size() > 0 && data.en.size() <= 60
+        && data.hits is int && data.hits >= 1 && data.hits <= 10000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDailyPlay(data) {
+      return hasRequiredFields(['ownerId', 'dateKey', 'wordKo', 'guessesJson', 'status', 'attempts', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'dateKey', 'wordKo', 'guessesJson', 'status', 'attempts', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && isValidDateKey(data.dateKey)
+        && data.wordKo is string && data.wordKo.size() > 0 && data.wordKo.size() <= 10
+        && data.guessesJson is string && data.guessesJson.size() >= 2 && data.guessesJson.size() <= 600
+        && data.status in ['playing', 'won', 'lost']
+        && data.attempts is int && data.attempts >= 0 && data.attempts <= 6
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return hasRequiredFields([
+          'ownerId', 'displayName', 'rankTitle', 'rankBadge', 'xp',
+          'bestSpeedScore', 'streak', 'dailyWins', 'isPublic', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'displayName', 'rankTitle', 'rankBadge', 'countryFlag', 'xp',
+          'bestSpeedScore', 'streak', 'dailyWins', 'isPublic', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && isSafeDisplayName(data.displayName)
+        && data.xp is int && data.xp >= 0 && data.xp <= 1000000
+        && isValidRankForXp(data.xp, data.rankTitle, data.rankBadge)
+        && (!('countryFlag' in data) || isValidCountryFlag(data.countryFlag))
+        && data.bestSpeedScore is int && data.bestSpeedScore >= 0 && data.bestSpeedScore <= 10000
+        && data.streak is int && data.streak >= 0 && data.streak <= 10000
+        && data.dailyWins is int && data.dailyWins >= 0 && data.dailyWins <= 10000
+        && data.isPublic is bool && data.isPublic == true
+        && data.updatedAt == request.time;
+    }
+
+    match /playerProfiles/{uid} {
+      allow get, delete: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && request.resource.data.ownerId == uid
+        && isValidPlayerProfile(request.resource.data);
+      allow update: if isOwner(uid)
+        && resource.data.ownerId == uid
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidPlayerProfile(request.resource.data)
+        && request.resource.data.xp >= resource.data.xp
+        && request.resource.data.bestSpeedScore >= resource.data.bestSpeedScore
+        && request.resource.data.bestCraftStreak >= resource.data.bestCraftStreak
+        && request.resource.data.dailyWins >= resource.data.dailyWins;
+    }
+
+    match /wordbookEntries/{entryId} {
+      allow get: if isAuthenticated()
+        && ((resource != null && resource.data.ownerId == request.auth.uid)
+          || (resource == null
+            && entryId.size() > request.auth.uid.size() + 1
+            && entryId.size() <= request.auth.uid.size() + 21
+            && entryId[0:request.auth.uid.size() + 1] == request.auth.uid + '_'));
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && entryId == request.auth.uid + '_' + request.resource.data.ko
+        && isValidWordbookEntry(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'ko'])
+        && isValidWordbookEntry(request.resource.data)
+        && request.resource.data.hits >= resource.data.hits;
+    }
+
+    match /dailyPlays/{playId} {
+      allow get: if isAuthenticated()
+        && ((resource != null && resource.data.ownerId == request.auth.uid)
+          || (resource == null
+            && playId.size() == request.auth.uid.size() + 11
+            && playId[0:request.auth.uid.size() + 1] == request.auth.uid + '_'
+            && isValidDateKey(playId[request.auth.uid.size() + 1:playId.size()])));
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && playId == request.auth.uid + '_' + request.resource.data.dateKey
+        && isValidDailyPlay(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'dateKey', 'wordKo'])
+        && isValidDailyPlay(request.resource.data)
+        && request.resource.data.attempts >= resource.data.attempts;
+    }
+
+    match /leaderboardEntries/{uid} {
+      allow get: if isOwner(uid) || (resource != null && resource.data.isPublic == true);
+      allow list: if resource.data.isPublic == true;
+      allow delete: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.ownerId == uid
+        && isValidLeaderboardEntry(request.resource.data);
+      allow update: if isOwner(uid)
+        && resource.data.ownerId == uid
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidLeaderboardEntry(request.resource.data)
+        && request.resource.data.xp >= resource.data.xp
+        && request.resource.data.bestSpeedScore >= resource.data.bestSpeedScore
+        && request.resource.data.dailyWins >= resource.data.dailyWins;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
