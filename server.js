@@ -27,6 +27,10 @@ app.get('/healthz', (_req, res) => {
 // Serve static assets cleanly (explicit allowlist so config/rules/server code aren't exposed)
 app.use('/dist', express.static(path.join(__dirname, 'dist'), { maxAge: '1h' }));
 app.use('/styles', express.static(path.join(__dirname, 'styles'), { maxAge: '1h' }));
+app.get('/assets/itchio_cover.jpg', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'assets', 'itchio_cover.jpg'));
+});
 
 app.get('/robots.txt', (_req, res) => {
   res.sendFile(path.join(__dirname, 'robots.txt'));

@@ -1850,6 +1850,58 @@ function initCloudSync() {
   });
 }
 
+function trackGtmEvent(eventName, params = {}) {
+  try {
+    if (typeof window !== 'undefined' && Array.isArray(window.dataLayer)) {
+      window.dataLayer.push({ event: eventName, ...params });
+    }
+  } catch {
+    // Ignore analytics errors
+  }
+}
+
+function initAnalyticsTracking() {
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+
+    const tab = t.closest('.mode-tab');
+    if (tab?.dataset?.mode) {
+      trackGtmEvent('mode_switch', { game_mode: tab.dataset.mode });
+      return;
+    }
+
+    const langBtn = t.closest('.lang-btn');
+    if (langBtn?.dataset?.lang) {
+      trackGtmEvent('lang_switch', { ui_lang: langBtn.dataset.lang });
+      return;
+    }
+
+    const startBtn = t.closest('#btn-speed-start, #btn-kiosk-start, #btn-sound-start');
+    if (startBtn) {
+      const modeMap = {
+        'btn-speed-start': 'speed',
+        'btn-kiosk-start': 'kiosk',
+        'btn-sound-start': 'sound',
+      };
+      trackGtmEvent('game_start', { game_mode: modeMap[startBtn.id] || 'unknown' });
+      return;
+    }
+
+    const link = t.closest('a[href]');
+    if (link) {
+      const href = link.getAttribute('href') || '';
+      if (href.includes('italki.com')) {
+        trackGtmEvent('cta_click', { cta_type: 'italki_tutor' });
+      } else if (href.includes('/e/614842')) {
+        trackGtmEvent('cta_click', { cta_type: 'pdf_cheat_sheet' });
+      } else if (href.includes('buymeacoffee.com')) {
+        trackGtmEvent('cta_click', { cta_type: 'support_coffee' });
+      }
+    }
+  });
+}
+
 function init() {
   renderHeaderStats();
   renderResources();
@@ -1862,6 +1914,7 @@ function init() {
   bindEvents();
   parseIncomingChallenge();
   initCloudSync();
+  initAnalyticsTracking();
 
   if (window.location.pathname === '/privacy') openModal('modal-privacy');
   if (window.location.pathname === '/about') openModal('modal-about');
